@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src data: blob:">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Mumbai 3-Phase EMU Sim v0.9.128 · AAWS</title>
+<title>Mumbai 3-Phase EMU Sim v0.9.135 · AAWS</title>
 <style>
 html, body { margin: 0; height: 100%; overflow: hidden; background: #0d0f12; color: #e8e6e3;
   font-family: "Segoe UI", Arial, sans-serif; touch-action: none; -webkit-user-select: none; user-select: none; }
@@ -172,7 +172,7 @@ const TABLE = [
   ['edFadeHi_mps', 15 * KMH, 'SOURCED', 'CMMS ch 10'],
   ['edFadeLo_mps', 3 * KMH, 'SOURCED', 'CMMS ch 10'],
   ['wspMinV_mps', 3 * KMH, 'SHEET', 'WSP active above 3 km/h'],
-  ['ebDecel_mps2', 1.05, 'SHEET', 'EB at SDCL, sets k'],
+  ['ebDecel_mps2', 1.05, 'SHEET', 'full brake of the virtual trains only'],
   // brakes: air
   ['mrCutIn_Pa', 6.0 * KGCM2, 'SOURCED', 'IRPN, QB'],
   ['mrCutOut_Pa', 7.0 * KGCM2, 'SOURCED', 'IRPN, QB'],
@@ -182,10 +182,13 @@ const TABLE = [
   ['bpNom_Pa', 5.0 * KGCM2, 'SOURCED', 'IRPN'],
   ['bpCharge_s', 90, 'SOURCED', 'IRPN 0→5 kg/cm²'],
   ['bpVentRate_Pas', 2.0 * KGCM2, 'DERIVED', 'IRPN EB test, 2.5 s'],
+  ['bpAutoRate_Pas', 0.5 * KGCM2, 'MODEL', 'brake valve in Auto, no source for the rate'],
   ['bpTractionMin_Pa', 4.2 * KGCM2, 'SOURCED', 'IRFCA start-prevention; sheet EM reset'],
   ['bcAutoTractionMax_Pa', 0.1 * KGCM2, 'MODEL', 'traction cut: automatic pilot released (the 0.8 hold masks the rest)'],
   ['autoFullDrop_Pa', 1.5 * KGCM2, 'SOURCED', 'UIC 540 cl 1.7'],
-  ['bcEb_Pa', 3.2 * KGCM2, 'SOURCED', 'IRPN Knorr EK limiting valve'],
+  ['bcEb_Pa', 3.2 * KGCM2, 'SOURCED', 'IRPN Knorr EK limiting valve, full pressure of the automatic pilot'],
+  ['bcMaxMc_Pa', 1.6 * KGCM2, 'SOURCED', 'IRPN, ETC3, additional limiting valve, motor coach, EP and automatic'],
+  ['bcMaxTc_Pa', 1.2 * KGCM2, 'SOURCED', 'IRPN, ETC3, additional limiting valve, air-spring trailer, EP and automatic'],
   ['bcEbRise_s', 2.5, 'SOURCED', 'IRPN EB test'],
   ['bcAutoRelease_s', 15, 'SOURCED', 'TSI 2006/861 P-mode lower bound'],
   ['bcHold_Pa', 0.8 * KGCM2, 'SOURCED', '3PEB'],
@@ -411,9 +414,8 @@ function prepareTrains(route, p) {
 
 // How virtual trains drive, MODEL values approved by the owner. accel_mps2 holds up to the speed where it takes the power of the
 // player's train, loaded (39 km/h), and falls with P / v above. The full rate is kept for a signal that falls to red too late.
-// playerMargin_m: what the player's train needs beyond v² / 2 b to stop from full power after 4 s, loaded, wet and 1 in 100 down
-// (155 m measured). dwell_s: of a train added at runtime.
-const VIRTUAL = Object.freeze({ accel_mps2: 0.50, brake_mps2: 0.65, standoff_m: 20, playerMargin_m: 160, dwell_s: 20, max_kmh: 90, curve_mps2: 0.58 });
+// dwell_s: of a train added at runtime.
+const VIRTUAL = Object.freeze({ accel_mps2: 0.50, brake_mps2: 0.65, standoff_m: 20, dwell_s: 20, max_kmh: 90, curve_mps2: 0.58 });
 
 function prepareVirtual(rows, first, p) {
   const bad = (path, what) => routeError('trains' + path + ' ' + what), count = (n) => Number.isSafeInteger(n) && n >= 0;
@@ -520,15 +522,16 @@ function createParams(route) {
   p.bcAutoRelRate_Pas = p.bcEb_Pa / p.bcAutoRelease_s;
   p.bcVol_m3 = p.bcCount * Math.PI / 4 * p.bcDia_m * p.bcDia_m * p.bcStroke_m;
   p.bpVol_m3 = Math.PI / 4 * p.bpPipeDia_m * p.bpPipeDia_m * p.length_m;
-  p.k_NPa = p.ebDecel_mps2 * p.massEffSdcl_kg / p.bcEb_Pa;          // BC pressure → friction force
-  p.bcSvcMax_Pa = p.brakeMax_N / p.k_NPa;
   // Stage 1: fixed SDCL gross-weight shares for force, equal swept volumes (32 cylinders each).
   const motorShare = (p.mcTare_kg + p.mcPay_kg) / (p.tare_kg + p.payload_kg);
-  p.kMc_NPa = motorShare * p.k_NPa;
-  p.kTc_NPa = (1 - motorShare) * p.k_NPa;
+  // The cylinders of a class at their limit deliver its share of the rated brake force, in service and in emergency.
+  p.motorShare = motorShare;
+  p.kMc_NPa = motorShare * p.brakeMax_N / p.bcMaxMc_Pa;
+  p.kTc_NPa = (1 - motorShare) * p.brakeMax_N / p.bcMaxTc_Pa;
   p.bcVolMc_m3 = 0.5 * p.bcVol_m3;
   p.bcVolTc_m3 = 0.5 * p.bcVol_m3;
-  p.epRate_Pas = p.bcSvcMax_Pa / p.epFull_s;
+  p.epRateMc_Pas = p.bcMaxMc_Pa / p.epFull_s;
+  p.epRateTc_Pas = p.bcMaxTc_Pa / p.epFull_s;
 
   p.dt_s = p.tickDt_s / p.substeps;
   p.slipDetectTicks = Math.floor((p.slipDetect_s + p.tEps_s) / p.dt_s);
@@ -550,7 +553,7 @@ __m["physics/params.js"] = (() => {
 const { ROUTE } = __m["physics/route.js"];
 const { createParams: configure } = __m["physics/config.js"];
 
-const VERSION = '0.9.128';
+const VERSION = '0.9.135';
 
 function createParams(route = ROUTE) {
   return configure(route);
@@ -570,9 +573,9 @@ function knot(i, seed) {
   return rem(x * x * x + seed) / 32768 - 1;
 }
 
-function background(s, peak, seed) {
+function background(s, peak, knots) {
   const t = s / 10, i = Math.floor(t), u = t - i;
-  const a = knot(i, seed), b = knot(i + 1, seed);
+  const a = knots[i], b = knots[i + 1];
   // Evaluate the quintic from the nearer endpoint to avoid overshoot near 1.
   const r = Math.min(u, 1 - u);
   const w = r * r * r * (10 + r * (6 * r - 15));
@@ -599,7 +602,9 @@ function defect(s, centres, lengths, peaks) {
 // Bind once to the validated frozen track. There is no observer or per-tick update.
 function createCrossErrorAt(track) {
   const { end_m, roughPeak_m, roughSeed, defect_s, defect_L_m, defect_peak_m } = track;
-  const base = roughPeak_m === 0 ? () => 0 : s => background(s, roughPeak_m, roughSeed);
+  // One knot every 10 m and the one after the end, worked out here once: at run time their arithmetic would allocate on every tick.
+  const knots = Float64Array.from({ length: roughPeak_m === 0 ? 0 : Math.floor(end_m / 10) + 2 }, (_, i) => knot(i, roughSeed));
+  const base = roughPeak_m === 0 ? () => 0 : s => background(s, roughPeak_m, knots);
   const sample = defect_s?.length
     ? s => base(s) + defect(s, defect_s, defect_L_m, defect_peak_m)
     : base;
@@ -645,6 +650,7 @@ function createTrains(p) {
   const { trainId, trackId, length_m } = p.trains, n = trainId.length;
   const trains = { trainId, trackId, length_m, head_m: new Float64Array(n).fill(-1), tail_m: new Float64Array(n).fill(-1) };
   trains.head_m[0] = p.track.stop_s[0];
+  if (Object.hasOwn(p, 'signalling') && p.signalling.traffic.length) trains.head_m[1] = p.signalling.traffic[0].front_m;
   if (Object.hasOwn(p.trains, 'virtual')) {
     const plan = p.trains.virtual;
     trains.v_mps = new Float64Array(n);
@@ -1164,25 +1170,16 @@ function behindScripted(p, trains, id) {
   return p.trains.virtual.first === 1 || trains.head_m[1] < 0 || standAt(p, id) <= trains.tail_m[1];
 }
 
-// No other train in the section, and each one behind can still obey the two signals this one restricts, the red and the yellow before
-// it: at b with a tick to notice for a virtual train, with playerMargin_m more for a player on the move.
+// No other train in the section, and every moving one behind still has the full warning ahead: double yellow, yellow, red.
 function clearAt(s, p, trains, id) {
-  const plan = p.trains.virtual, heads = p.signalling.heads, i = signalRow(p, id), tail = standAt(p, id) - p.length_m, b2 = 2 * plan.brake_mps2;
-  let first = 0;                                          // the first signal it holds at red
-  while (heads[first + 1].at_m + heads[first].overlap_m <= tail) first++;
-  const section = tail >= heads[first].at_m ? heads[first].at_m : 0;
+  const heads = p.signalling.heads, i = signalRow(p, id), tail = standAt(p, id) - p.length_m;
+  let red = 0;                                            // the first signal it holds at red
+  while (heads[red + 1].at_m + heads[red].overlap_m <= tail) red++;
+  const section = tail >= heads[red].at_m ? heads[red].at_m : 0, warned = red < 2 ? 0 : heads[red - 2].at_m;
   for (let row = 0; row < trains.head_m.length; row++) {
-    const x = trains.head_m[row], v = row ? (row < plan.first ? 0 : trains.v_mps[row]) : Math.abs(s.dyn_v_mps);
+    const x = trains.head_m[row], moving = row ? trains.v_mps[row] > 0 : s.dyn_v_mps !== 0;
     if (x < 0 || trains.trackId[row] !== p.signalling.trackId) continue;
-    if (x >= section) {
-      if (trains.tail_m[row] < heads[i].at_m) return false;
-      continue;
-    }
-    const reach = v === 0 ? x : x + (row ? 2 * v * p.dt_s : plan.playerMargin_m);
-    if (v * v > b2 * (heads[first].at_m - plan.standoff_m - reach) && v > 0) return false;
-    if (first === 0 || heads[first - 1].at_m <= x) continue;
-    const pass = plan.pass_mps[ASPECT.YELLOW][first - 1];
-    if (v > pass && v * v > pass * pass + b2 * (heads[first - 1].at_m - reach)) return false;
+    if (x >= section ? trains.tail_m[row] < heads[i].at_m : moving && x >= warned) return false;
   }
   return true;
 }
@@ -1191,6 +1188,7 @@ function commandTrain(p, trains, cmd, value) {
   if (cmd === 'vtadd') {
     const row = freeRow(p, trains), calls = p.trains.virtual.calls[SLOTS], x = standAt(p, value);
     trains.head_m[row] = x;
+    trains.tail_m[row] = x - p.length_m;                  // the next command of this tick sees the whole train
     trains.v_mps[row] = 0;
     trains.mode[row] = MODE.HELD;
     trains.why[row] = WHY.SIGNAL;
@@ -1227,6 +1225,9 @@ const EV = Object.freeze({
 // keeps the cut (RESET) after its condition clears, until the handle is back at coast or below.
 const CUT = Object.freeze({ NONE: 0, REV_N: 1, EB: 2, BP_LOW: 3, AUTO_BRAKE: 4, RESET: 5, AWS: 6 });
 
+// Handle of the brake valve (ICD §3 Automatic brake).
+const VALVE = Object.freeze({ RELEASE: 0, LAP: 1, AUTO: 2, EMERGENCY: 3 });
+
 const CMD = Object.freeze({
   mc: { id: 1, key: 'in_mc', type: 'n', min: -1, max: 1, steps: 100 },
   eb: { id: 2, key: 'in_eb', type: 'b' },
@@ -1244,6 +1245,8 @@ const CMD = Object.freeze({
   vtdel: { id: 13, type: 'i', min: 1, max: Number.MAX_SAFE_INTEGER, train: true },
   vtstop: { id: 14, type: 'i', min: 1, max: Number.MAX_SAFE_INTEGER, train: true },
   vtgo: { id: 15, type: 'i', min: 1, max: Number.MAX_SAFE_INTEGER, train: true },
+  valve: { id: 16, key: 'in_valve', type: 'i', min: 0, max: 3 },
+  epfail: { id: 17, key: 'in_epFail', type: 'b' },
 });
 
 for (const spec of Object.values(CMD)) Object.freeze(spec);
@@ -1255,6 +1258,7 @@ const INTERLOCKS = Object.freeze([
   ['load', 1, (s) => s.dyn_v_mps !== 0],
   ['bpfill', 1, (s, v) => v && s.dyn_v_mps !== 0],
   ['bpfill', 4, (s, v) => v && s.ctl_ebActive],
+  ['bpfill', 3, (s, v) => v && s.in_valve !== VALVE.RELEASE],
   ['vtadd', 5, (s, v, p) => !usableSignal(p, v)],
   ['vtadd', 6, (s, v, p, trains) => freeRow(p, trains) < 0],
   ['vtadd', 7, (s, v, p, trains) => !behindScripted(p, trains, v)],
@@ -1280,6 +1284,8 @@ const stateSchema = (p) => [
   ['in_load', 'n', 0, 1, 1],
   ['in_rail', 'i', 0, 1, 0],
   ['in_bpFill', 'b', 0, 0, false],
+  ['in_valve', 'i', 0, 3, VALVE.RELEASE],
+  ['in_epFail', 'b', 0, 0, false],
   ['ctl_effort', 'n', -1, 1, 0],
   ['ctl_ebActive', 'b', 0, 0, true],
   ['ctl_tracCut', 'i', 0, 6, 2],
@@ -1299,7 +1305,7 @@ const stateSchema = (p) => [
   ['trc_slipTicks', 'i', 0, p.slipDetectTicks + p.huntPeriodTicks - 1, 0],
   ['brk_reqF_N', 'n', 0, p.brakeMax_N, 0],
   ['brk_edF_N', 'n', 0, p.edMax_N, 0],
-  ['brk_fricF_N', 'n', 0, p.k_NPa * p.bcEb_Pa, 0],
+  ['brk_fricF_N', 'n', 0, p.brakeMax_N, 0],
   ['brk_hold', 'b', 0, 0, true],
   ['brk_slideTicks', 'i', 0, p.slipDetectTicks + p.huntPeriodTicks - 1, 0],
   ['brk_lockMc', 'b', 0, 0, false],
@@ -1307,8 +1313,8 @@ const stateSchema = (p) => [
   ['brk_edLimit_N', 'n', 0, p.edMax_N, p.edMax_N],
   ['air_mr_Pa', 'n', 0, p.mrSafety_Pa, p.mrCutOut_Pa],
   ['air_bp_Pa', 'n', 0, p.bpNom_Pa, 0],
-  ['air_bc_Pa', 'n', 0, p.bcEb_Pa, p.bcEb_Pa],
-  ['air_bcMc_Pa', 'n', 0, p.bcEb_Pa, p.bcEb_Pa],
+  ['air_bc_Pa', 'n', 0, p.bcMaxTc_Pa, p.bcMaxTc_Pa],
+  ['air_bcMc_Pa', 'n', 0, p.bcMaxMc_Pa, p.bcMaxMc_Pa],
   ['air_bcAuto_Pa', 'n', 0, p.bcEb_Pa, p.bcEb_Pa],
   ['air_compOn', 'b', 0, 0, false],
   ['dyn_sFront_m', 'n', p.length_m, p.track.end_m, p.track.stop_s[0]],
@@ -1322,12 +1328,12 @@ const stateSchema = (p) => [
   ['dyn_odo_m', 'n', 0, I, 0],
   ['dyn_eTrac_J', 'n', 0, I, 0],
   ['dyn_eRegen_J', 'n', 0, I, 0],
-  ['ev_rejCmd', 'i', 0, 15, 0],
+  ['ev_rejCmd', 'i', 0, 17, 0],
   ['ev_rejReason', 'i', 0, 9, 0],
   ...signalRows(p),
   ...awsRows(p),
 ];
-return Object.freeze({ EV, CUT, CMD, INTERLOCKS, stateSchema });
+return Object.freeze({ EV, CUT, VALVE, CMD, INTERLOCKS, stateSchema });
 })();
 // ---- physics/state.js
 __m["physics/state.js"] = (() => {
@@ -1508,9 +1514,9 @@ function rollGains(omega, zeta, h) {
     offset: 2 * zeta / (omega * h), rampToPos: 1 - velToPos / h, rampToVel: (1 - velToVel) / h };
 }
 
-function createConsist(p, s) {
+// crossErrorAt: the sampler of the session (roughness.js), its own without one.
+function createConsist(p, s, crossErrorAt = createCrossErrorAt(p.track)) {
   const c = p.consist, t = p.track, n = c.centre_m.length;
-  const crossErrorAt = createCrossErrorAt(t);
   const gains = c.rollOmega_radps.map((omega, k) => rollGains(omega, c.rollZeta[k], p.tickDt_s));
   // One flat row per tick: n vehicle centres, n body rolls, 2n bogie centres, 2n bogie rolls. Bogies 2k and 2k+1 carry vehicle k.
   const now = new Float64Array(6 * n), prev = new Float64Array(6 * n);
@@ -1589,7 +1595,7 @@ __m["physics/controls.js"] = (() => {
 // Traction cut (ICD §3): the handle is never refused for power. While a cut is set the traction demand is held at
 // zero (effort ramps down at the traction rate). Power asked for during a cut latches it until the handle is back at
 // coast or below. Not so while a standing train waits for its brakes to release: that power comes when they have.
-const { EV, CUT } = __m["physics/schema.js"];
+const { EV, CUT, VALVE } = __m["physics/schema.js"];
 const { hasAAWS } = __m["physics/common.js"];
 
 // First match wins: reverser N, EB latched, BP below the starting interlock, automatic brake not released.
@@ -1611,7 +1617,7 @@ function updateCut(s, p, ev) {
 
 function stepControls(s, p, dt, ev, ebEdge = false, dmEdge = false) {
   const dm = !dmEdge && (s.in_deadman || !s.in_dmSup);
-  const emergency = ebEdge || s.in_eb || !dm;
+  const emergency = ebEdge || s.in_eb || s.in_valve === VALVE.EMERGENCY || !dm;
   // Preserve the driver/dead-man latch even while a speed-only AWS demand
   // is active. The pneumatic model sees only the combined brake command.
   const aws = hasAAWS(s), demand = aws ? s.aws_brake : 0;
@@ -1694,7 +1700,7 @@ __m["physics/brakes.js"] = (() => {
 'use strict';
 // Stage 1: feedforward ED plan → class EP targets → physical BC → electrical trim.
 // air_bc_Pa is the trailer/cab reference. The distributor is a pilot, not a third cylinder volume.
-const { EV } = __m["physics/schema.js"];
+const { EV, VALVE } = __m["physics/schema.js"];
 const { massKg, massEffKg, loadRatio, breakawayMargin, advanceHunt, huntForce } = __m["physics/common.js"];
 
 // The entry guard covers rounding of k * pressure at the exact adhesion boundary.
@@ -1721,13 +1727,23 @@ function supply(s, p, from, target, volume, rise) {
   return next;
 }
 
-function cylinder(s, p, dt, from, ep, volume) {
-  const step = p.epRate_Pas * dt;
-  const desired = Math.max(slew(from, ep, step, step), s.air_bcAuto_Pa);
+// max is the setting of the class's additional limiting valve. EP and automatic brake both pass through it.
+function cylinder(s, p, dt, from, ep, volume, max, epRate) {
+  const step = epRate * dt, scale = max / p.bcEb_Pa;
+  const desired = Math.max(slew(from, ep, step, step), Math.min(max, s.air_bcAuto_Pa * scale));
   // Reapplying EB during automatic release can find BC above full EP with a still-falling
   // pilot. Inhibit exhaust while EB is latched. This adds no pressure and consumes no air.
   if (s.ctl_ebActive && desired < from) return from;
-  return supply(s, p, from, desired, volume, Math.max(p.epRate_Pas, p.bcAutoApplyRate_Pas) * dt);
+  return supply(s, p, from, desired, volume, Math.max(epRate, p.bcAutoApplyRate_Pas * scale) * dt);
+}
+
+// The automatic brake follows the brake pipe alone and needs no EP. An emergency empties the pipe, Auto lowers it for as long
+// as the handle stays there, Lap keeps it, Release charges it.
+function stepBrakePipe(s, p, dt) {
+  if (s.ctl_ebActive) s.air_bp_Pa = Math.max(0, s.air_bp_Pa - p.bpVentRate_Pas * dt);
+  else if (s.in_valve === VALVE.AUTO) s.air_bp_Pa = Math.max(0, s.air_bp_Pa - p.bpAutoRate_Pas * dt);
+  else if (s.in_valve === VALVE.RELEASE)
+    s.air_bp_Pa = supply(s, p, s.air_bp_Pa, p.bpNom_Pa, p.bpVol_m3, s.in_bpFill ? p.bpNom_Pa : p.bpChargeRate_Pas * dt);
 }
 
 function stepBrakes(s, p, dt, ev) {
@@ -1744,8 +1760,7 @@ function stepBrakes(s, p, dt, ev) {
     ev.push(EV.COMP_OFF);
   }
   if (s.air_compOn) s.air_mr_Pa = Math.min(p.mrSafety_Pa, s.air_mr_Pa + p.compRate_Pas * dt);
-  s.air_bp_Pa = eb ? Math.max(0, s.air_bp_Pa - p.bpVentRate_Pas * dt)
-    : supply(s, p, s.air_bp_Pa, p.bpNom_Pa, p.bpVol_m3, s.in_bpFill ? p.bpNom_Pa : p.bpChargeRate_Pas * dt);
+  stepBrakePipe(s, p, dt);
 
   // Same breakaway threshold as dynamics, excluding the holding force being released.
   const hold = v === 0 && !(s.ctl_effort > 0 && breakawayMargin(s, p, M) > 0);
@@ -1772,28 +1787,31 @@ function stepBrakes(s, p, dt, ev) {
   const plan = Math.min(wanted, s.brk_edLimit_N);
   const recovering = plan < wanted && !saturated;
 
-  const full = p.bcSvcMax_Pa * r;
-  let epT = full, epM = full; // EB drives both EP branches immediately, independent of the service ramp.
+  const fullT = p.bcMaxTc_Pa * r, fullM = p.bcMaxMc_Pa * r;
+  let epT = fullT, epM = fullM; // EB drives both EP branches immediately, independent of the service ramp.
   if (!eb) {
     const deficit = req - plan;
-    const maxT = p.kTc_NPa * full;
-    const maxM = Math.min(p.kMc_NPa * full, Math.max(0, motorCap - plan));
-    let t = Math.min(deficit, trailer / M * req, maxT);
+    const maxT = p.kTc_NPa * fullT;
+    const maxM = Math.min(p.kMc_NPa * fullM, Math.max(0, motorCap - plan));
+    // Motor cylinders fill in step with the ED fade. Left until the trailers are full, they cannot rise as fast as ED falls.
+    const lead = saturated || recovering ? 0 : Math.min(deficit, maxM, (1 - fade) * p.motorShare * req);
+    let t = Math.min(deficit - lead, trailer / M * req, maxT);
     const m = saturated || recovering ? 0 : Math.min(deficit - t, maxM);
     // MC shortfall (including tare and saturation) goes back to trailers once.
     t = Math.min(maxT, deficit - m);
     const floor = hold ? p.bcHold_Pa : 0;
-    epT = Math.max(floor, Math.min(full, t / p.kTc_NPa));
-    epM = Math.max(floor, Math.min(full, m / p.kMc_NPa));
+    epT = Math.max(floor, Math.min(fullT, t / p.kTc_NPa));
+    epM = Math.max(floor, Math.min(fullM, m / p.kMc_NPa));
   }
+  if (s.in_epFail) epT = epM = 0;
 
   const auto = p.bcEb_Pa * r * Math.min(1, (p.bpNom_Pa - s.air_bp_Pa) / p.autoFullDrop_Pa);
   const pilot = s.air_bcAuto_Pa;
   // Low source pressure can inhibit a rise, never abruptly discharge a charged pilot.
   s.air_bcAuto_Pa = slew(pilot, Math.min(auto, Math.max(pilot, s.air_mr_Pa)),
     p.bcAutoApplyRate_Pas * dt, p.bcAutoRelRate_Pas * dt);
-  s.air_bc_Pa = cylinder(s, p, dt, s.air_bc_Pa, epT, p.bcVolTc_m3);
-  s.air_bcMc_Pa = cylinder(s, p, dt, s.air_bcMc_Pa, epM, p.bcVolMc_m3);
+  s.air_bc_Pa = cylinder(s, p, dt, s.air_bc_Pa, epT, p.bcVolTc_m3, p.bcMaxTc_Pa, p.epRateTc_Pas);
+  s.air_bcMc_Pa = cylinder(s, p, dt, s.air_bcMc_Pa, epM, p.bcVolMc_m3, p.bcMaxMc_Pa, p.epRateMc_Pas);
 
   // No air dump. Mechanical lock depends on actual uncapped cylinder demand at any rolling speed.
   const wasSliding = sliding(s, p), q = p.slideMuRatio;
@@ -1808,7 +1826,7 @@ function stepBrakes(s, p, dt, ev) {
   if (!wasSliding && sliding(s, p)) ev.push(EV.WHEEL_SLIDE);
   // Summing two rounded class products can exceed the original envelope by one ulp at boot.
   const totalCap = mu * M * p.g;
-  s.brk_fricF_N = Math.min(ft + fm, totalCap, p.k_NPa * p.bcEb_Pa);
+  s.brk_fricF_N = Math.min(ft + fm, totalCap, p.brakeMax_N);
   const base = Math.min(equip, s.brk_edLimit_N, Math.max(0, motorCap - fm), Math.max(0, req - ft - fm),
     totalCap - s.brk_fricF_N);
   // Feedback from delivered ED is confined to upward recovery, downstream of both EP targets.
@@ -1849,7 +1867,7 @@ function stepDynamics(s, p, dt, ev) {
   let vn = 0;
   if (v === 0) {
     s.dyn_resF_N = p.startRes_Nkg * M + s.trk_curveF_N;          // breakaway 4 kgf/t
-    const held = s.brk_hold && s.air_mr_Pa >= p.bcHold_Pa;
+    const held = s.brk_hold && !s.in_epFail && s.air_mr_Pa >= p.bcHold_Pa;      // the holding brake is EP
     const margin = breakawayMargin(s, p, M) - fBrk;
     if (!held && margin > 0) vn = s.in_rev * margin / Me * dt;
   } else {
@@ -1897,7 +1915,7 @@ __m["physics/tick.js"] = (() => {
 'use strict';
 // Superloop orchestrator: latch commands (FIFO, interlocks) → fixed-order substeps → invariants. Holds no sim state:
 // the only module-level data is ROWS, the frozen stateSchema rows derived once per (deep-frozen) params object.
-const { CMD, INTERLOCKS, EV, stateSchema } = __m["physics/schema.js"];
+const { CMD, INTERLOCKS, EV, VALVE, stateSchema } = __m["physics/schema.js"];
 const { stepControls } = __m["physics/controls.js"];
 const { stepTrack, publishFront } = __m["physics/track.js"];
 const { stepTraction, finishTraction, clearSlip } = __m["physics/traction.js"];
@@ -1996,7 +2014,7 @@ function tick(s, p, cmds, ev, record, trains) {
     }
     latch(s, p, cmd, val, ev, trains);
     // Keep accepted pulses even if a later command changes the final input level.
-    if (cmd === 'eb' && val) ebEdge = true;
+    if ((cmd === 'eb' && val) || (cmd === 'valve' && val === VALVE.EMERGENCY)) ebEdge = true;
     if ((cmd === 'deadman' || cmd === 'dmsup') && s.in_dmSup && !s.in_deadman) dmEdge = true;
     if (s.in_bpFill) fill = true;
   }
@@ -2177,7 +2195,8 @@ __m["shell/telemetry.js"] = (() => {
 const CSV_TICKS = 10;                      // one row per 0.1 s, plus the last tick
 const CSV_KEYS = Object.freeze(['tick', 'dyn_sFront_m', 'dyn_v_mps', 'trk_vLimit_mps', 'dyn_a_mps2', 'in_mc', 'in_rev', 'in_rail',
   'ctl_ebActive', 'ctl_tracCut', 'trc_F_N', 'brk_reqF_N', 'brk_edF_N', 'brk_edLimit_N', 'brk_fricF_N', 'trc_slipTicks', 'brk_slideTicks',
-  'brk_lockMc', 'brk_lockTc', 'air_bc_Pa', 'air_bcMc_Pa', 'air_bp_Pa', 'air_mr_Pa', 'dyn_eTrac_J', 'dyn_eRegen_J', 'trk_nextStopDist_m']);
+  'brk_lockMc', 'brk_lockTc', 'air_bc_Pa', 'air_bcMc_Pa', 'air_bp_Pa', 'air_mr_Pa', 'dyn_eTrac_J', 'dyn_eRegen_J', 'trk_nextStopDist_m',
+  'in_load', 'in_valve', 'in_epFail', 'air_bcAuto_Pa', 'dyn_overspeed', 'ctl_tracLatch']);
 const CSV_ROUTE_KEYS = Object.freeze(['sig_leadFront_m', 'sig_nextAspect', 'sig_nextDist_m', 'aws_limit_kmh', 'aws_brake', 'aws_trip']);
 
 function csvTable(state, lastTick) {
@@ -2240,7 +2259,8 @@ function createShell(route) {
   const prev = createState(p);             // s as it was before the newest tick (interpolation start); same boot values
   const trains = createTrains(p);          // who occupies which track, this train included
   const heads = Float64Array.from(trains.head_m);     // head_m before the newest tick, as prev is to s
-  const consist = createConsist(p, s);     // vehicle and bogie poses, stepped right after every tick
+  const crossErrorAt = createCrossErrorAt(p.track);
+  const consist = createConsist(p, s, crossErrorAt);     // vehicle and bogie poses, stepped right after every tick
   const keys = Object.keys(s);             // flat scalar keys, listed once: the copy below allocates nothing
   const ev = [];
   let queue = [];
@@ -2260,7 +2280,7 @@ function createShell(route) {
     state: strictView(s, 'sim.state'),
     prevState: strictView(prev, 'sim.prevState'),   // read-only; equals state at boot and after pause()
     params: strictView(p, 'sim.params'),
-    crossErrorAt: createCrossErrorAt(p.track),
+    crossErrorAt,
     consist: Object.freeze({ sample: consist.sample }),   // sample(alpha, out) copies the poses out (ICD §4 Consist)
     // sample(alpha, out) copies the fronts of all trains out, list() describes the virtual ones, refusal(signal) says why none can be
     // added there (ICD §4 Trains).
@@ -2275,7 +2295,7 @@ function createShell(route) {
     ixRoot: null,
     audio: null,          // { ctx, out, groups } for the sound file, or null when the browser has no audio (ICD §4 Audio)
     audioCtl: null,       // { status, toggleMute, step } for the controls only; vis_ and aud_ code must not use it
-    session: null,        // { paused, togglePause, csv } from page.js for the controls only
+    session: null,        // { version, paused, togglePause, csv } from page.js for the controls only
     aaws: trace && Object.freeze({ text: TEXT, log: trace.snapshot }),   // words and exported log, null without AAWS
   };
   const sim = strictView(inner, 'sim');
@@ -2570,6 +2590,7 @@ __m["shell/page.js"] = (() => {
 // of the concatenated vendor script. win and doc are injected so the glue also runs under a fake DOM in tests.
 const { createShell, haltReport } = __m["shell/sim.js"];
 const { createAudioBus } = __m["shell/audio.js"];
+const { VERSION } = __m["physics/params.js"];
 
 function boot(win, doc, { route } = {}) {
   let shell;
@@ -2680,6 +2701,7 @@ function boot(win, doc, { route } = {}) {
     if (doc.hidden) bus.hide();
     shell.attachAudio(bus.audio, bus.control);
     shell.attachSession(Object.freeze({
+      version: VERSION,
       paused: () => paused,
       togglePause() { paused = !paused; bus.pause(paused); },
       csv() { const text = shell.csv(); last = null; return text; },      // the replay blocks the page: not driving time
@@ -5757,7 +5779,7 @@ function vis_createCab(car, p) {
   const grip=mesh(lever,handleGeo,bakelite,0,gripHeight,0);
   grip.name='Master grip';
   grip.userData.restRoll=10*rad;
-  for(const entry of [[lever,'mc'],[key,'rev'],[mush,'eb']]){
+  for(const entry of [[lever,'mc'],[key,'rev'],[mush,'eb'],[valve,'valve']]){
     const o=entry[0];o.traverse(b=>{b.userData.ix=entry[1];});vis_g.pick.push(o);
   }
 
@@ -6019,8 +6041,44 @@ function vis_createCab(car, p) {
     };
   }
   const aaws=Object.hasOwn(p,'signalling') && Object.hasOwn(p.signalling,'aws') ? makeAAWS() : null;
+  // Maker's plate on the front edge of the worktop, straight ahead of the driver: hairline steel in a polished border, after the dials of
+  // fine watches. The letters stand 1.4 mm proud, thin layers of one cut-out picture with dark flanks and a polished face. The same letters
+  // are printed on the steel below, so that they stay whole from the seat, where the thin layers alone would flicker.
+  function makersPlate(){
+    const w=.340,h=.052,face=.0034,layers=8,PW=2040,PH=312;
+    const plate=group(cab,x0,H-.042,edge+.009,'Maker plate');
+    function letters(u,W){
+      // Evenly spaced and centred on the plate. Each part is [text, colours from top to foot].
+      function line(size,weight,gap,base,parts){
+        u.font=weight+' '+size+'px "Segoe UI","Helvetica Neue",Arial,sans-serif';u.textAlign='left';u.textBaseline='alphabetic';
+        const all=parts.flatMap(([text,tones])=>[...text].map(c=>[c,tones,u.measureText(c).width+gap]));
+        let x=(W+gap-all.reduce((sum,q)=>sum+q[2],0))/2;
+        for(const [c,tones,step] of all){u.fillStyle=grad(u,0,base-size*.72,0,base,...tones);u.fillText(c,x,base);x+=step;}
+      }
+      const polished=['#59626c','#2b3138','#14181c'],blued=['#3f78d0','#1d4c9c','#0e2b60'];
+      line(74,600,9,114,[['Made by Zarvan M and Team',polished]]);
+      line(120,600,15,244,[['MPSTME-AeroXperts',polished],['/',blued],['DBF',polished]]);
+    }
+    const hairline=tex(PW,PH,(u,W,Q)=>{
+      const dice=vis_rand(5309);
+      u.fillStyle=grad(u,0,0,W,0,'#bcc1c6','#d3d7da','#e6e8ea','#d3d7da','#bcc1c6');u.fillRect(0,0,W,Q);
+      for(let i=0;i<5200;i++){u.fillStyle=dice()>.5?'#ffffff1c':'#4c556016';u.fillRect(dice()*W*1.4-W*.4,dice()*Q,W*(.2+dice()*.4),1);}
+      letters(u,W);
+    });
+    contactEdge(plate,0,0,0,w,h,.003,.006,.7);
+    formed(plate,bright,0,0,0,w,h,.0028,.003,.0012);
+    // The profile stretches its picture over its own size. Keep the letters where those of the relief are.
+    const rim=.0032,steelFace=mat(0xffffff,.40,.35,{map:hairline});
+    hairline.repeat.set(1-2*rim/w,1-2*rim/h);hairline.offset.set(rim/w,rim/h);
+    formed(plate,steelFace,0,0,0,w-2*rim,h-2*rim,face,.0015,.0004);
+    const cut=mat(0xffffff,.24,.30,{map:tex(PW,PH,letters),alphaTest:.35});
+    const relief=new T.InstancedMesh(new T.PlaneGeometry(w,h),cut,layers),at=new T.Matrix4(),tone=new T.Color();
+    for(let i=0;i<layers;i++){relief.setMatrixAt(i,at.setPosition(0,0,face+.0002*(i+1)));relief.setColorAt(i,tone.setScalar(i<layers-1?.3:1));}
+    relief.name='Maker plate | lettering';plate.add(relief);
+  }
+  makersPlate();
   joinFitted();flushParts();
-  return { cab, lever, grip, maxThrow, key, mush, ebShield, ebMat, dmMat, spd, mr, bp, bc, lim, dduMesh, eye, aaws, press };
+  return { cab, lever, grip, maxThrow, key, valve, mush, ebShield, ebMat, dmMat, spd, mr, bp, bc, lim, dduMesh, eye, aaws, press };
 }
 // === END vis_createCab ===
 
@@ -8173,6 +8231,7 @@ function vis_syncDesk(S, p) {
   c.lever.rotation.x = -S.in_mc * c.maxThrow;
   c.grip.rotation.z = S.in_deadman ? 0 : c.grip.userData.restRoll;
   c.key.rotation.y = -S.in_rev * 45 * vis_D2R;
+  c.valve.rotation.y = c.valve.userData.stops[S.in_valve];
   c.mush.position.y = S.in_eb ? 0.027 : 0.045;
   for (let i = 0; i < vis_g.lamps.length; i++) {
     const L = vis_g.lamps[i];
@@ -8329,24 +8388,26 @@ function renderVisuals(sim, sinceTick_s) {
 // ---- vendor/interactions.js
 // Controls (ICD §3 and PROFILE.md controls, §4 Hooks and Cross-file).
 // Keys (all listed in ix_KEYS), the 2D overlay (ix_buildHud), the handle slider (ix_buildSlider), touch and pointer
-// picking → ix_send only. Pause and the CSV call sim.session. Picking, button caps, camera moves and display settings call
+// picking → ix_send only. Pause, the CSV and the version come from sim.session. Picking, button caps, camera moves and display settings call
 // vis_pick, vis_press, vis_look, vis_lookReset, vis_zoom, vis_view and vis_quality in visuals.js, the horn calls startHorn
 // and stopHorn in audio.js, nothing else. Every top-level name starts ix_.
-// Mouse: right-click steps the reverser back, right-drag elsewhere turns the camera.
+// Mouse: right-click steps the reverser and the brake valve back, right-drag elsewhere turns the camera.
 // A left drag on empty space does nothing in the cab and orbits in the external view. Touch and pen: a one-finger drag starting
 // off the controls turns the camera, two fingers zoom. The middle button does nothing.
 
 // Command → the latched state key it sets (ICD §3).
-const ix_STATE_KEY = Object.freeze({ mc: 'in_mc', eb: 'in_eb', deadman: 'in_deadman', dmsup: 'in_dmSup', rev: 'in_rev', load: 'in_load', rail: 'in_rail', bpfill: 'in_bpFill' });
+const ix_STATE_KEY = Object.freeze({ mc: 'in_mc', eb: 'in_eb', deadman: 'in_deadman', dmsup: 'in_dmSup', rev: 'in_rev', load: 'in_load', rail: 'in_rail', bpfill: 'in_bpFill',
+  valve: 'in_valve', epfail: 'in_epFail' });
 const ix_STEP = 0.05, ix_FINE = 0.01, ix_LEVER_PX = 150, ix_LOOK = 0.0045, ix_CLICK_PX = 8, ix_FAT_PX = 18;
 const ix_WHEEL_PX = 100;                  // wheel delta per handle or zoom step: one mouse-wheel notch in pixel mode
 const ix_RESET_MS = 3000;                 // a second Reset within this time confirms, and a key's result stays readable as long
 const ix_DETENT = 0.08;                   // slider: a position within ± this of centre is exactly 0 (coast)
 const ix_HOLD_KEY = Object.freeze({ KeyA: 'vigilance', KeyB: 'awsreset', KeyN: 'horn' });
 // Keys whose result shows only on a button inside a tab, and that button. ix_refresh shows it.
-const ix_ECHO_KEY = Object.freeze({ KeyD: 'sup', KeyL: 'load', KeyQ: 'rail', KeyH: 'head', KeyG: 'ss', KeyT: 'af', KeyR: 'reset',
+const ix_ECHO_KEY = Object.freeze({ KeyD: 'sup', KeyL: 'load', KeyQ: 'rail', KeyH: 'head', KeyG: 'ss', KeyT: 'af', KeyR: 'reset', KeyJ: 'handle', KeyK: 'handle',
   BracketLeft: 'snd', BracketRight: 'snd' });
 const ix_LEFT = 0, ix_RIGHT = 2;          // PointerEvent.button: main and secondary button (mouse; pen barrel = 2)
+const ix_VALVE_NOTE = Object.freeze(['', 'VALVE LAP', 'VALVE AUTO', 'VALVE EMG']);      // drive strip, by in_valve
 // HUD names of ctl_tracCut (ICD §3 Traction cut): ok, or why traction is cut. WAIT ends by itself.
 const ix_TRAC_CUT = Object.freeze(['ok', 'CUT REV N', 'CUT EB', 'WAIT BP LOW', 'WAIT BRAKES', 'CUT handle to 0', 'CUT AWS']);
 
@@ -8404,13 +8465,15 @@ function ix_put(cmd, val) {
 
 function ix_mcStep(d) { ix_put('mc', ix_clamp(ix_q(ix_q(ix_cur('mc')) + d), -1, 1)); }
 function ix_revStep(d) { ix_put('rev', ix_clamp(ix_cur('rev') + d, -1, 1)); }
+function ix_valveStep(d) { ix_put('valve', ix_clamp(ix_cur('valve') + d, 0, 3)); }
+function ix_epToggle() { ix_put('epfail', !ix_cur('epfail')); }
 function ix_ebToggle() { ix_put('eb', !ix_cur('eb')); }
 function ix_dmsupToggle() { ix_put('dmsup', !ix_cur('dmsup')); }
 
 // BP fill is a one-tick impulse (ICD §3): the physics clears in_bpFill at the end of every tick, so ix_put sends it once per
-// click and drops a second click in the same tick. Offered only at standstill with EB released and BP short of nominal;
+// click and drops a second click in the same tick. Offered only at standstill with EB released, the brake valve in Release and BP short of nominal;
 // the physics refuses it otherwise (CMD_REJECTED).
-function ix_canBpFill(S) { return S.dyn_v_mps === 0 && !S.ctl_ebActive && S.air_bp_Pa < ix_g.sim.params.bpNom_Pa; }
+function ix_canBpFill(S) { return S.dyn_v_mps === 0 && !S.ctl_ebActive && !S.in_valve && S.air_bp_Pa < ix_g.sim.params.bpNom_Pa; }
 function ix_bpFill() { if (ix_canBpFill(ix_g.sim.state)) ix_put('bpfill', true); }
 function ix_loadCycle() { const l = ix_cur('load'); ix_put('load', l < 0.25 ? 0.5 : l < 0.75 ? 1 : 0); }
 function ix_railToggle() { ix_put('rail', ix_cur('rail') ? 0 : 1); }
@@ -8452,6 +8515,8 @@ function ix_onKey(e, down) {
     case 'Digit1': ix_put('rev', -1); break;
     case 'Digit2': ix_put('rev', 0); break;
     case 'Digit3': ix_put('rev', 1); break;
+    case 'KeyJ': if (!e.repeat) ix_valveStep(-1); break;
+    case 'KeyK': if (!e.repeat) ix_valveStep(1); break;
     case 'KeyL': if (!e.repeat) ix_loadCycle(); break;
     case 'KeyQ': if (!e.repeat) ix_railToggle(); break;
     case 'ArrowLeft': vis_look(0.04, 0); break;
@@ -8507,7 +8572,7 @@ function ix_down(e) {
   }
   if (ix_g.ptr.size > 2) return;
   const hit = ix_pickAt(e.clientX, e.clientY, e.pointerType);
-  const kind = e.button === ix_RIGHT ? (hit === 'rev' ? 'rev' : 'look')
+  const kind = e.button === ix_RIGHT ? (hit === 'rev' || hit === 'valve' ? hit : 'look')
     : hit ?? (e.pointerType === 'mouse' && vis_view() < 0 ? null : 'look');
   if (kind === 'vigilance' || kind === 'awsreset' || kind === 'horn') ix_hold(e.pointerId, kind);
   if (kind === 'look') e.currentTarget.style.cursor = 'grabbing';
@@ -8561,6 +8626,7 @@ function ix_up(e) {
   ix_g.drag = null;
   if (e.type !== 'pointerup' || g.moved || Math.hypot(e.clientX-g.x0, e.clientY-g.y0) > ix_CLICK_PX) return;
   if (g.kind === 'rev') ix_revStep(g.mask === 2 || g.shift ? -1 : 1);
+  if (g.kind === 'valve') ix_valveStep(g.mask === 2 || g.shift ? -1 : 1);
   if (g.kind === 'eb') ix_ebToggle();
 }
 
@@ -8681,6 +8747,7 @@ const ix_CSS = `
 .ix-row{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
 .ix-text{font:600 11px/14px Consolas,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ix-grow{flex:1;min-width:0}
+.ix-over{background:#b0222a}
 .ix-lamp{width:9px;height:9px;border-radius:50%;border:1px solid #ffffff32}
 .ix-tabs{top:10px;left:206px;max-width:calc(100% - 536px);display:flex;gap:1px;padding:3px;overflow-x:auto;scrollbar-width:none}
 .ix-tabs button{flex:none;min-width:0;border-color:transparent;background:none}
@@ -8695,6 +8762,8 @@ const ix_CSS = `
 .ix-panel>*+*{margin-top:7px}
 .ix-note{color:#b4c4cd;font-weight:400}
 .ix-show{top:60px;right:10px;padding:0}
+.ix-version{position:absolute;right:4px;bottom:4px;padding:1px 2px;border-radius:3px;background:#0d0f12bc;color:#d7e2db;
+  font:600 10px/12px Consolas,monospace;white-space:nowrap;pointer-events:none}
 .ix-notices{position:absolute;top:60px;left:206px;display:flex;flex-direction:column;align-items:flex-start;gap:5px;pointer-events:none}
 .ix-notices .ix{position:static;padding:0}
 .ix-notices .ix-echo{padding:7px 9px;pointer-events:none}
@@ -8721,7 +8790,7 @@ const ix_CSS = `
   .ix-panel{top:110px;max-height:calc(100% - 120px)}
   .ix-drive{padding:3px 5px}
   .ix-drive button{padding:0 7px}
-  .ix-drive .ix-text{font-size:10px}
+  .ix-drive .ix-text{font-size:10px;line-height:12px}
   .ix-foot{position:absolute;left:10px;bottom:10px;display:flex;align-items:center;gap:8px;pointer-events:none}
   .ix-drive,.ix-signal{position:static}
 }
@@ -8744,7 +8813,7 @@ const ix_TABS = Object.freeze([
   ['Scenario', ix_scenarioTab], ['Telemetry', ix_telemetryTab], ['Faults', ix_faultsTab], ['Session', ix_sessionTab],
   ['Virtual train', ix_trainTab], ['Hazards', null],
 ]);
-const ix_NEEDS_AWS = Object.freeze(['AWS', 'Faults']), ix_NEEDS_SIGNALS = Object.freeze(['Virtual train']);
+const ix_NEEDS_AWS = Object.freeze(['AWS']), ix_NEEDS_SIGNALS = Object.freeze(['Virtual train']);
 
 function ix_tabToggle(name) {
   // A signal chosen earlier that the train has passed since is not offered again.
@@ -8769,6 +8838,7 @@ function ix_layout() {
   const { caps } = g.sim.params.consist, car = vis_view(); // the car the external view follows, −1 in the cab
   for (const [name, part] of Object.entries(u.part)) part.hidden = !on(name);
   u.show.hidden = on('Tabs');
+  u.version.hidden = g.hidden;
   for (const [name, tab] of Object.entries(u.tab)) {
     tab.panel.hidden = !on('Tabs') || g.open !== name;
     tab.button.setAttribute('aria-expanded', String(g.open === name));
@@ -8882,7 +8952,11 @@ function ix_driveTab(p, u) {
   ix_button(r, '−', 'Handle −0.05 (S, Shift −0.01)', (e) => ix_mcStep(e.shiftKey ? -ix_FINE : -ix_STEP));
   ix_button(r, '0', 'Coast (X)', () => ix_put('mc', 0));
   ix_button(r, '+', 'Handle +0.05 (W, Shift +0.01)', (e) => ix_mcStep(e.shiftKey ? ix_FINE : ix_STEP));
-  u.bpfill = ix_button(r, 'BP fill', 'Charge the brake pipe to 5.0 kg/cm² at once (standstill, EB released). Draws the air from the main reservoir', ix_bpFill);
+  u.bpfill = ix_button(r, 'BP fill', 'Charge the brake pipe to 5.0 kg/cm² at once (standstill, EB released, brake valve in Release). Draws the air from the main reservoir', ix_bpFill);
+  ix_note(p, 'Brake valve');
+  const v = ix_row(p);
+  u.valve = [['Release', 'Charge the brake pipe (J steps back)'], ['Lap', 'Keep the brake pipe as it is'], ['Auto', 'Lower the brake pipe until Lap (K steps on)'],
+    ['Emergency', 'Empty the brake pipe']].map(([l, title], at) => ix_button(v, l, title, () => ix_put('valve', at)));
   u.sup = ix_button(ix_row(p), '', 'Dead-man supervision on / off (D)', ix_dmsupToggle);
 }
 
@@ -8975,7 +9049,7 @@ function ix_awsTab(p, u) {
 }
 
 // Values of awsdiag (AAWS.md, Using the Faults tab).
-function ix_faultsTab(p, u) {
+function ix_awsFaults(p, u) {
   const send = (n) => ix_send('awsdiag', n);
   u.alarm = ix_text(p);
   u.alarm.style.whiteSpace = 'normal';
@@ -8986,6 +9060,11 @@ function ix_faultsTab(p, u) {
   const t = ix_row(p);
   ['Supply', 'Speed', 'Card', 'No data', 'No pilot', 'Bad tone', 'Mix + yellow'].forEach((label, i) =>
     ix_button(t, label, 'Simulate ' + label, () => send(i + 1)));
+}
+
+function ix_faultsTab(p, u) {
+  if (u.aws) ix_awsFaults(p, u);
+  u.ep = ix_button(ix_row(p), '', 'Fail or restore the EP brake. Service then brakes electrically only, so use the brake valve', ix_epToggle);
 }
 
 // ---------- telemetry ----------
@@ -9130,6 +9209,7 @@ const ix_KEYS = Object.freeze([
   [['KeyX'], 'X', 'Coast'],
   [['KeyZ'], 'Z', 'Full service brake'],
   [['KeyE'], 'E', 'Emergency brake'],
+  [['KeyJ', 'KeyK'], 'J K', 'Brake valve to Release, to Emergency'],
   [['Digit1', 'Digit2', 'Digit3'], '1 2 3', 'Reverser R, N, F'],
   [['Space'], 'Space', 'Dead-man grip'],
   [['KeyD'], 'D', 'Dead-man supervision'],
@@ -9187,6 +9267,8 @@ function ix_driveStrip(root, u) {
   u.dm = ix_button(r, 'Dead-man', 'Toggle dead-man grip (Space)', ix_deadToggle);
   ix_holdButton(r, 'Horn', 'Horn: hold to sound (N)', 'horn');
   const status = ix_el(r, 'div', '');
+  u.speed = ix_text(status);
+  u.speed.title = 'Speed and line limit, which holds until the rear of the train is clear. The AWS strip has the limit of AWS';
   u.handle = ix_text(status);
   u.trac = ix_text(status);
   return strip;
@@ -9240,6 +9322,9 @@ function ix_buildHud(root) {
   u.show = ix_el(root, 'div', 'ix ix-show');
   u.show.dataset.panel = 'show';
   ix_button(u.show, 'Show', 'Show the tabs (U shows everything)', ix_showTabs);
+  u.version = ix_el(root, 'div', 'ix-version');
+  u.version.dataset.panel = 'version';
+  u.version.textContent = 'v' + ix_g.sim.session.version;
   const notices = ix_el(root, 'div', 'ix-notices');
   u.car = ix_el(notices, 'div', 'ix ix-echo');
   u.car.dataset.panel = 'car';
@@ -9308,18 +9393,24 @@ function ix_refresh() {
     }
     if (u.aws) ix_awsRefresh(u,S);
   }
+  ix_say(u.speed, `${Math.round(Math.abs(S.dyn_v_mps) * 3.6)} km/h  LINE ${Math.round(S.trk_vLimit_mps * 3.6)}`);
+  u.speed.classList.toggle('ix-over', S.dyn_overspeed);
   ix_telemetryRefresh(u);
   ix_trainRefresh(u);
   const canFill = ix_canBpFill(S), q = vis_quality(), a = ix_g.sim.audioCtl.status();
-  const key = `${S.in_mc}|${S.in_rev}|${S.in_eb}|${S.ctl_ebActive}|${S.in_deadman}|${S.in_dmSup}|${S.in_load}|${S.in_rail}|${S.ctl_tracCut}|${canFill}`
+  const key = `${S.in_mc}|${S.in_rev}|${S.in_eb}|${S.ctl_ebActive}|${S.in_deadman}|${S.in_dmSup}|${S.in_load}|${S.in_rail}|${S.ctl_tracCut}|${canFill}|${S.in_valve}|${S.in_epFail}`
     + `|${q.ss}|${q.af}|${q.head}|${ix_resetArmed()}|${a.available}|${a.state}|${a.muted}|${a.level}|${Object.values(a.groups)}|${ix_g.echo}|${ix_echoOn()}`;
   if (key === ix_g.lastHud) return;
   ix_g.lastHud = key;
   const mc = S.in_mc, armed = ix_resetArmed();
   ix_drawSlider(mc);
-  u.handle.textContent = `MC ${mc >= 0 ? '+' : ''}${mc.toFixed(2)}${S.ctl_ebActive ? '  EB LATCHED' : ''}`;
+  const note = S.ctl_ebActive && S.in_valve !== 3 ? 'EB LATCHED' : ix_VALVE_NOTE[S.in_valve];
+  u.handle.textContent = `MC ${mc >= 0 ? '+' : ''}${mc.toFixed(2)}${note && '  ' + note}`;
   u.trac.textContent = `TRAC ${ix_TRAC_CUT[S.ctl_tracCut]}`;
   u.rev.forEach((b, i) => ix_mark(b, S.in_rev === i - 1));
+  u.valve.forEach((b, i) => ix_mark(b, S.in_valve === i));
+  u.ep.textContent = `EP brake ${S.in_epFail ? 'FAILED' : 'ok'}`;
+  ix_mark(u.ep, S.in_epFail, '#b0222a');
   ix_mark(u.eb, S.in_eb, '#b0222a');
   if (S.ctl_ebActive && !S.in_eb) u.eb.style.background = '#6a1d22';
   ix_mark(u.dm, S.in_deadman, '#2d8a4a');
@@ -9758,7 +9849,7 @@ function renderAudio(sim, sinceTick_s) {
   aud_level(g.invOutGain, invOutGain, t, 0.06);
 
   // Pressure changes, emergency application/release and holding brake transitions.
-  const dBc = Math.abs(s.air_bc_Pa - g.prevBcPa) / p.bcEb_Pa;
+  const dBc = Math.abs(s.air_bc_Pa - g.prevBcPa) / p.bcMaxTc_Pa;
   const dBp = Math.abs(s.air_bp_Pa - g.prevBpPa) / p.bpNom_Pa;
   const evPulse = (ev.includes(2) ? 1 : 0) + (ev.includes(3) || ev.includes(11) || ev.includes(12) ? 0.45 : 0);
   // The original 50 Hz mix used 20 ms of pressure change. Measure actual
