@@ -4,13 +4,24 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src data: blob:">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Mumbai 3-Phase EMU Sim v0.9.135 · AAWS</title>
+<title>Mumbai 3-Phase EMU Sim v1.01 · AAWS</title>
 <style>
 html, body { margin: 0; height: 100%; overflow: hidden; background: #0d0f12; color: #e8e6e3;
   font-family: "Segoe UI", Arial, sans-serif; touch-action: none; -webkit-user-select: none; user-select: none; }
+#startMenu { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 16px; color-scheme: dark; }
+#startMenu h1 { margin: 0; font-size: 24px; }
+#startMenu select, #startMenu button { font: inherit; padding: 8px 16px; }
 </style>
 </head>
 <body>
+<div id="startMenu">
+<h1>Mumbai 3-Phase EMU Sim</h1>
+<label>Route <select id="routeSelect" autocomplete="off"></select></label>
+<label><input type="checkbox" id="bpFill" autocomplete="off"> BP fill at start</label>
+<label><input type="checkbox" id="shadows" checked autocomplete="off"> Shadows</label>
+<button id="startButton" autofocus>Start</button>
+</div>
 <script>
 (() => {
 'use strict';
@@ -553,7 +564,7 @@ __m["physics/params.js"] = (() => {
 const { ROUTE } = __m["physics/route.js"];
 const { createParams: configure } = __m["physics/config.js"];
 
-const VERSION = '0.9.135';
+const VERSION = '1.01';
 
 function createParams(route = ROUTE) {
   return configure(route);
@@ -2592,7 +2603,7 @@ const { createShell, haltReport } = __m["shell/sim.js"];
 const { createAudioBus } = __m["shell/audio.js"];
 const { VERSION } = __m["physics/params.js"];
 
-function boot(win, doc, { route } = {}) {
+function boot(win, doc, { route, bpFill = false, shadows = true } = {}) {
   let shell;
   try {
     shell = createShell(route);
@@ -2717,10 +2728,12 @@ function boot(win, doc, { route } = {}) {
         initVisuals: hook('initVisuals'), renderVisuals: hook('renderVisuals'), initInteractions: hook('initInteractions'),
         initAudio: hook('initAudio'), renderAudio: hook('renderAudio'),
       };
-      shell.attachView(hooks.initVisuals(shell.sim));
+      shell.attachView(hooks.initVisuals(shell.sim, Object.freeze({ shadows })));
       const refresh = hooks.initInteractions(shell.sim);
       if (typeof refresh === 'function') refreshHud = refresh;
       hooks.initAudio(shell.sim);
+      // The first tick releases the EB of the boot state. Until then bpfill is refused (ICD §3).
+      if (bpFill) { shell.step(); shell.send('bpfill', true); }
     } catch (e) {
       halt(e);
       return;
@@ -2745,13 +2758,44 @@ function boot(win, doc, { route } = {}) {
 }
 return Object.freeze({ boot });
 })();
+// ---- physics/customRoute1.js
+__m["physics/customRoute1.js"] = (() => {
+'use strict';
+const ROUTE = {"end_m":9700,"grade_s0":[0,700,1300,1600,2300,3000,3600,4300,4800,5600,6400,7000,7300,8000,8800],"grade_g":[0,0.005,0,-0.0025,0.0093,-0.01,0,-0.005,0,0.005,-0.0094,-0.0025,0,0.0025,0],"grade_L_m":[0,25,25,0,59,96.49999999999999,50,25,25,25,72,34.5,0,0,0],"curve_s0":[561,568,580,715,722,734,761,768,780,1000,1441,1448,1460,1831,1838,1850,1931,1938,1950,2085,2092,2104,2131,2138,2150,2260,2267,2279,2331,2338,2350,2431,2438,2450,2600,2991,2998,3010,3037,3044,3056,3166,3173,3185,3237,3244,3256,3337,3344,3356,3491,3498,3510,3537,3544,3556,3931,3938,3950,4002,4009,4021,4102,4109,4121,4256,4263,4275,4400,4811,4818,4830,4940,4947,4959,5331,5338,5350,5431,5438,5450,5585,5592,5604,5631,5638,5650,5760,5767,5779,5831,5838,5850,6000,6581,6588,6600,6735,6742,6754,6781,6788,6800,6910,6917,6929,6981,6988,7000,7081,7088,7100,7235,7242,7254,7281,7288,7300,7631,7638,7650,7702,7709,7721,7802,7809,7821,7956,7963,7975,8002,8009,8021,8200,8711,8718,8730,8782,8789,8801],"curve_s1":[566,578,585,720,732,739,766,778,785,1350,1446,1458,1465,1836,1848,1855,1936,1948,1955,2090,2102,2109,2136,2148,2155,2265,2277,2284,2336,2348,2355,2436,2448,2455,2900,2996,3008,3015,3042,3054,3061,3171,3183,3190,3242,3254,3261,3342,3354,3361,3496,3508,3515,3542,3554,3561,3936,3948,3955,4007,4019,4026,4107,4119,4126,4261,4273,4280,4700,4816,4828,4835,4945,4957,4964,5336,5348,5355,5436,5448,5455,5590,5602,5609,5636,5648,5655,5765,5777,5784,5836,5848,5855,6500,6586,6598,6605,6740,6752,6759,6786,6798,6805,6915,6927,6934,6986,6998,7005,7086,7098,7105,7240,7252,7259,7286,7298,7305,7636,7648,7655,7707,7719,7726,7807,7819,7826,7961,7973,7980,8007,8019,8026,8600,8716,8728,8735,8787,8799,8806],"curve_R":[1407,-1407,1407,-1375,1375,-1375,1346,-1346,1346,1000,-1317,1317,-1317,1290,-1290,1290,-1263,1263,-1263,1238,-1238,1238,-1214,1214,-1214,1190,-1190,1190,-1168,1168,-1168,1146,-1146,1146,-1000,-1125,1125,-1125,1105,-1105,1105,-1086,1086,-1086,1067,-1067,1067,-1049,1049,-1049,1032,-1032,1032,-1015,1015,-1015,998,-998,998,-983,983,-983,967,-967,967,-952,952,-952,175,938,-938,938,-924,924,-924,910,-910,910,-897,897,-897,884,-884,884,-872,872,-872,860,-860,860,-848,848,-848,-1200,837,-837,837,-825,825,-825,815,-815,815,-804,804,-804,794,-794,794,-784,784,-784,774,-774,774,-764,764,-764,755,-755,755,-746,746,-746,737,-737,737,-728,728,-728,720,-720,720,875,-712,712,-712,704,-704,704],"curve_T_m":[2,2,2,2,2,2,2,2,2,100,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,100,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,90,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,80,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,70,2,2,2,2,2,2],"curve_cant_m":[0,0,0,0,0,0,0,0,0,0.09,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.09,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.105,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.075,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.06,0,0,0,0,0,0],"stop_s":[400,1800,3900,5300,7600,9200],"plat_s0":[138,1538,3638,5038,7338,8938],"plat_s1":[408,1808,3908,5308,7608,9208],"psr_s0":[0,4250,4800,8100,8700,9210],"psr_v":[27.77777777777778,12.5,27.77777777777778,22.22222222222222,27.77777777777778,4.166666666666667],"roughPeak_m":0.012,"roughSeed":87,"signalling":{"signals":[{"id":101,"at_m":500,"type":2,"marker":2,"overlap_m":120},{"id":102,"at_m":970,"type":1,"marker":1,"overlap_m":120},{"id":103,"at_m":1400,"type":2,"marker":2,"overlap_m":120},{"id":104,"at_m":1900,"type":2,"marker":3,"overlap_m":120,"manualClear_tick":5000,"autoAt_tick":11000},{"id":105,"at_m":2530,"type":1,"marker":1,"overlap_m":120},{"id":106,"at_m":3070,"type":1,"marker":1,"overlap_m":120},{"id":107,"at_m":3520,"type":2,"marker":2,"overlap_m":120},{"id":108,"at_m":3980,"type":2,"marker":2,"overlap_m":120},{"id":109,"at_m":4520,"type":1,"marker":1,"overlap_m":120},{"id":110,"at_m":4920,"type":2,"marker":2,"overlap_m":120},{"id":111,"at_m":5380,"type":2,"marker":2,"overlap_m":120},{"id":112,"at_m":6040,"type":1,"marker":1,"overlap_m":120},{"id":113,"at_m":6690,"type":1,"marker":1,"overlap_m":120},{"id":114,"at_m":7190,"type":2,"marker":2,"overlap_m":120},{"id":115,"at_m":7700,"type":2,"marker":2,"overlap_m":120},{"id":116,"at_m":8350,"type":1,"marker":1,"overlap_m":120},{"id":117,"at_m":8800,"type":2,"marker":2,"overlap_m":120},{"id":118,"at_m":9320,"type":2,"marker":3,"overlap_m":120}],"aws":{"max_kmh":90,"curve":13}},"trains":[{"id":2,"track":1,"start_stop":1,"depart_tick":5400,"dwell_ticks":2000,"stops":"ALL"}]};
+function freezeData(o) { for (const a of Object.values(o)) if (typeof a === 'object') freezeData(a); Object.freeze(o); }
+freezeData(ROUTE);
+return Object.freeze({ ROUTE });
+})();
+// ---- shell/routes.js
+__m["shell/routes.js"] = (() => {
+'use strict';
+// Routes offered by the start menu, the first one preselected. To add one see ROUTES.md, Start menu.
+const { ROUTE } = __m["physics/route.js"];
+const { ROUTE: CUSTOM_ROUTE_1 } = __m["physics/customRoute1.js"];
+
+const ROUTES = Object.freeze([
+  { name: 'Default route', route: ROUTE },
+  { name: 'CustomRoute1', route: CUSTOM_ROUTE_1 },
+]);
+return Object.freeze({ ROUTES });
+})();
 // ---- shell/main.js
 __m["shell/main.js"] = (() => {
 'use strict';
-// Page entry (ICD §4): boot the shell on the real window and document. The glue lives in page.js.
+// Page entry (ICD §4): Start in the menu of index.html boots the shell on the real window and document with the chosen
+// route. Until then there is no session, renderer or audio. The glue lives in page.js.
 const { boot } = __m["shell/page.js"];
+const { ROUTES } = __m["shell/routes.js"];
 
-boot(window, document);
+const select = document.getElementById('routeSelect');
+for (const { name } of ROUTES) select.add(new Option(name));
+
+document.getElementById('startButton').addEventListener('click', () => {
+  const { route } = ROUTES[select.selectedIndex], bpFill = document.getElementById('bpFill').checked,
+    shadows = document.getElementById('shadows').checked;
+  document.getElementById('startMenu').remove();
+  boot(window, document, { route, bpFill, shadows });
+}, { once: true });
 return Object.freeze({  });
 })();
 })();
@@ -2818,6 +2862,7 @@ const vis_g = {
   caps: null,          // actual default framebuffer and texture capabilities, private to the visualizer
   pixelBox: null,      // last device-pixel observation, valid only for the same CSS box and DPR
   cullStatic: null,     // visibility of static route batches
+  batches: [],         // [{ o, bounds }]: these batches and their world bounds
   chunks: [],          // track chunks shown only near the camera
   signals: [],         // optical assemblies bound to the published signal keys
   lastMs: null,        // previous renderVisuals time, ms
@@ -3098,12 +3143,247 @@ function vis_daylight(scene) {
   scene.background = sky;
   scene.backgroundIntensity = 1.34;
   scene.environment = env;
+  // What the cab reflects: a pale ceiling, the bright band of the windows, a dark floor. The same all round, for it turns with the train.
+  vis_sun.indoors = vis_canvasTex(512, 256, (c, w, h) => {
+    const g = c.createLinearGradient(0, 0, 0, h);
+    for (const [at, color] of [[0, '#a3b3c6'], [.3, '#a8b8ca'], [.36, '#c6d6e4'], [.44, '#dce9f2'], [.5, '#e4ebf0'], [.56, '#a09c98'], [.7, '#6e6b69'], [1, '#5a5856']]) g.addColorStop(at, color);
+    c.fillStyle = g; c.fillRect(0, 0, w, h);
+  });
+  vis_sun.indoors.mapping = T.EquirectangularReflectionMapping;
   // Match the displayed sky just above the horizon after ACES and sRGB conversion.
   scene.fog = new T.Fog(0xdee3e5, 20, 500);
-  scene.add(new T.HemisphereLight(0xe5f2ff, 0x9b8772, .73));
-  const sun = new T.DirectionalLight(0xffefd7, 1.08);
-  sun.position.set(-.72, .94, -.38);
-  scene.add(sun);
+  // One sun and the sky map light every surface. Without shadows only the first of the three lights is on.
+  vis_sun.lights = vis_SUN.maps.map(({ size, half, back, front, bias, offset }, i) => {
+    const sun = new T.DirectionalLight(0xffefd7, 0), shadow = sun.shadow, cam = shadow.camera;
+    sun.name = 'Sun ' + i;
+    sun.position.set(...vis_SUN.dir);
+    shadow.mapSize.set(size, size);
+    cam.left = cam.bottom = -half; cam.right = cam.top = half;
+    cam.near = .5; cam.far = back + front;
+    cam.updateProjectionMatrix();
+    shadow.bias = -bias / (cam.far - cam.near);
+    shadow.normalBias = offset;
+    scene.add(sun, sun.target);
+    return sun;
+  });
+}
+
+function vis_matte(options = {}) { return new THREE.MeshStandardMaterial({ roughness: .9, metalness: 0, ...options }); }
+
+// ---------- sun shadows (ICD §5 Light) ----------
+// Three maps for one sun: the cab, the near and the far surroundings. The cab reads its own map only. Everything else
+// changes from the near to the far map in a soft band, and fades out before the far one ends. Picture only.
+// half, back and front: extent across the light, towards the sun and away from it. bias and offset fight false
+// shadows, along the light and along the surface. All in metres.
+const vis_SUN = Object.freeze({
+  dir: Object.freeze([-.72, .94, -.38]),
+  maps: Object.freeze([
+    Object.freeze({ size: 2048, half: 2.9, back: 110, front: 6, bias: .0025, offset: .0045 }),
+    Object.freeze({ size: 2048, half: 32, back: 130, front: 50, bias: .018, offset: .046 }),
+    Object.freeze({ size: 2048, half: 180, back: 270, front: 190, bias: .09, offset: .25 }),
+  ]),
+  ahead: Object.freeze([0, 25, 135]),
+  // Strength of the sun and of the sky on the surroundings and in the cab. Without shadows the sun also reaches what
+  // lies in the shade, so there it is weaker and the sky stronger.
+  shaded: Object.freeze({ sun: 2.05, world: .8, cab: 1.5 }),
+  open: Object.freeze({ sun: 1.15, world: .95, cab: 1.6 }),
+  still: Object.freeze(['Formation', 'Ballast', 'Oxide webs', 'Running crowns', 'Twin sleepers', 'Grass', 'Contact shade',
+    'Station sign faces', 'Track magnets', 'Signal number', 'A marker', 'Aspect lens', 'Upper yellow', 'Saloon', 'Fittings', 'Details']),
+  // Too thin for the cab. At speed their shadows would cross the desk in a single picture now and then: flicker, not light.
+  thin: Object.freeze(['Galvanized portals', 'Palm trunks', 'Signal hardware']),
+  small: .03,                                                     // cab parts of a smaller radius cast nothing
+});
+const vis_sun = { on: true, lights: [], indoors: null, x: null, y: null, z: null, at: null, materials: null, batches: [], own: null, warm: [false, false], all: false, state: null };
+
+// Replaces one passage of a shader of Three r147, and refuses any other text.
+function vis_reshade(chunk, from, to) {
+  const text = THREE.ShaderChunk[chunk], a = text.indexOf(from[0]), b = text.indexOf(from[1], a);
+  if (/\bvis[A-Z]/.test(text)) return;
+  if (a < 0 || b < 0) throw new Error('Shader ' + chunk + ' is not that of Three r147');
+  THREE.ShaderChunk[chunk] = text.slice(0, a) + to + text.slice(b + from[1].length);
+}
+
+function vis_sunShaders() {
+  // Shadow coordinates start from the position relative to the eye. World coordinates run to 20 km, where 32-bit numbers
+  // step by up to 2 mm and shadows would tremble. The offset is towards the side of the surface that faces the sun.
+  vis_reshade('shadowmap_vertex', ['shadowWorldPosition = worldPosition', 'shadowNormalBias, 0 );'],
+    `{ vec3 visSun = vec3( directionalShadowMatrix[ i ][ 0 ][ 2 ], directionalShadowMatrix[ i ][ 1 ][ 2 ], directionalShadowMatrix[ i ][ 2 ][ 2 ] );
+		vec3 visUp = normalize( transformedNormal );
+		shadowWorldPosition = mvPosition + vec4( ( dot( visUp, visSun ) > 0. ? - visUp : visUp ) * directionalLightShadows[ i ].shadowNormalBias, 0 ); }`);
+  vis_reshade('shadowmap_pars_fragment', ['vec2 cubeToUV(', 'vec2 cubeToUV('],
+    `#if NUM_DIR_LIGHT_SHADOWS == 3
+	#define VIS_SHADE( i ) getShadow( directionalShadowMap[ i ], directionalLightShadows[ i ].shadowMapSize, directionalLightShadows[ i ].shadowBias, 1., vDirectionalShadowCoord[ i ] )
+	float visSun() {
+	#ifdef VIS_CAB
+		return VIS_SHADE( 0 );
+	#else
+		vec2 near = abs( vDirectionalShadowCoord[ 1 ].xy - .5 ), far = abs( vDirectionalShadowCoord[ 2 ].xy - .5 );
+		float leave = smoothstep( .4, .48, max( near.x, near.y ) ), end = smoothstep( .38, .48, max( far.x, far.y ) );
+		float lit = leave < 1. ? VIS_SHADE( 1 ) : 1.;
+		if ( leave > 0. ) lit = mix( lit, end < 1. ? mix( VIS_SHADE( 2 ), 1., end ) : 1., leave );
+		return lit;
+	#endif
+	}
+	#endif
+	vec2 cubeToUV(`);
+  vis_reshade('lights_fragment_begin', ['#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )', '#pragma unroll_loop_end\n#endif'],
+    `#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )
+	getDirectionalLightInfo( directionalLights[ 0 ], geometry, directLight );
+	#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS == 3
+	if ( receiveShadow ) directLight.color *= visSun();
+	#endif
+	RE_Direct( directLight, geometry, material, reflectedLight );
+#endif`);
+}
+
+// ---------- depth (ICD §5 Depth) ----------
+// One depth buffer from 3 cm to 2.6 km. The cab has the front part of its range for itself, the surroundings have the rest and start
+// further off: nothing outside comes as near to the seat, the stop boards being the nearest. So both are resolved finely, the cab always lies in front, and what it
+// hides is never shaded, because it is drawn first. A logarithmic depth does the same reach, but every pixel has to write it, and
+// then the graphics processor cannot leave out a single hidden one. The external camera sees no cab and needs none of this.
+const vis_DEPTH = Object.freeze({ slice: -.6, cab: Object.freeze([.03, 8]), outside: Object.freeze([.4, 2600]) });
+
+// Depth runs from a at the near end to b at the far one: z = p w − q.
+function vis_depthLine([near, far], a, b) {
+  const q = (b - a) / (1 / near - 1 / far);
+  return `gl_Position.z = ${(b + q / far).toFixed(9)} * gl_Position.w - ${q.toFixed(9)};`;
+}
+
+function vis_depthShaders() {
+  vis_reshade('project_vertex', ['gl_Position = projectionMatrix * mvPosition;', ';'], `gl_Position = projectionMatrix * mvPosition;
+if ( projectionMatrix[ 2 ][ 3 ] < 0. && projectionMatrix[ 3 ][ 2 ] / ( projectionMatrix[ 2 ][ 2 ] - 1. ) < .1 ) {
+	#ifdef VIS_CAB
+		${vis_depthLine(vis_DEPTH.cab, -1, vis_DEPTH.slice)}
+	#else
+		${vis_depthLine(vis_DEPTH.outside, vis_DEPTH.slice, 1)}
+	#endif
+}`);
+}
+
+// Everything in the cab belongs to its slice, the unlit faces too, and is drawn before the surroundings.
+function vis_depthRoles() {
+  vis_g.c.cab.traverse((o) => {
+    if (!o.material) return;
+    for (const m of [].concat(o.material)) m.defines = { ...m.defines, VIS_CAB: '' };       // here, because a clone does not take it along
+    if (!o.material.transparent) o.renderOrder = -1;
+  });
+}
+
+// Who casts a shadow and who receives one. Everything casts with both sides: sheets are open on one, and Three picks the shader
+// of a map by the side that happened to come first, so a mixture could still compile one on the road.
+function vis_sunRoles(renderer) {
+  const T = THREE, s = vis_sun, cab = vis_g.c.cab, size = new T.Vector3(), sets = [new Set(), new Set()];
+  s.z = new T.Vector3(...vis_SUN.dir).normalize();
+  s.x = new T.Vector3(0, 1, 0).cross(s.z).normalize();
+  s.y = s.z.clone().cross(s.x);
+  s.at = new T.Vector3();
+  const roles = (root, inside) => root.traverse((o) => {
+    if (!o.isMesh) return;
+    const m = o.material;
+    o.receiveShadow = m.isMeshStandardMaterial === true;
+    if (o.receiveShadow) sets[+inside].add(m);
+    if (o.receiveShadow && inside) m.envMap = s.indoors;
+    m.shadowSide = T.DoubleSide;
+    if (m.transparent || vis_SUN.still.includes(o.name)) return;
+    if (!inside) { o.castShadow = true; return; }
+    if (o.isInstancedMesh || !o.receiveShadow) return;
+    if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+    o.castShadow = o.geometry.boundingSphere.radius * o.getWorldScale(size).length() / Math.sqrt(3) > vis_SUN.small;
+  });
+  for (const root of vis_g.scene.children) if (root !== vis_g.car) roles(root, false);
+  roles(cab, true);
+  if (!vis_ext.train.parent) roles(vis_ext.train, false);
+  s.materials = sets.map((set) => [...set]);
+  // The bounds of every static batch across and along the light, which never turns.
+  s.batches = vis_g.batches.filter(({ o }) => o.castShadow).map(({ o, bounds }) => {
+    const c = bounds.getCenter(new T.Vector3()), e = bounds.getSize(new T.Vector3()).multiplyScalar(.5);
+    const span = (axis) => Math.abs(axis.x) * e.x + Math.abs(axis.y) * e.y + Math.abs(axis.z) * e.z;
+    return { o, seen: true, thin: vis_SUN.thin.includes(o.name), x: c.dot(s.x), y: c.dot(s.y), z: c.dot(s.z), dx: span(s.x), dy: span(s.y), dz: span(s.z) };
+  });
+  // The maps are drawn inside every render, after the camera has chosen what it draws. What it leaves out may still
+  // cast a shadow into the picture, so each map makes a choice of its own.
+  const skin = cab.getObjectByName('Outer skin'), masts = vis_g.signals.map(({ root }) => root.getObjectByName('Signal hardware'));
+  const draw = renderer.shadowMap.render.bind(renderer.shadowMap);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = T.PCFSoftShadowMap;
+  const one = [null];
+  renderer.shadowMap.render = (lights, scene, camera) => {
+    if (scene !== vis_g.scene || lights.length !== 3) { draw(lights, scene, camera); return; }
+    const outside = vis_ext.on, inside = cab.visible, others = vis_ext.train.visible;
+    for (const b of s.batches) b.seen = b.o.visible;
+    for (let i = outside ? 1 : 0; i < 3; i++) {
+      const light = s.lights[i];
+      vis_aimSun(i, camera);
+      for (const b of s.batches) b.o.visible = vis_reaches(b, i) && !(b.thin && i === 0);
+      for (const mast of masts) mast.castShadow = i > 0;
+      cab.visible = skin.visible = i === 0;
+      s.own.visible = i > 0 && !outside;
+      one[0] = light;
+      draw(one, scene, camera);
+      light.shadow.matrix.multiply(camera.matrixWorld);           // from the eye, see vis_sunShaders
+    }
+    for (const b of s.batches) b.o.visible = b.seen;
+    cab.visible = inside; skin.visible = false; s.own.visible = false; vis_ext.train.visible = others;
+  };
+}
+
+function vis_reaches(b, i) {
+  const m = vis_SUN.maps[i], at = vis_sun.at;
+  return vis_sun.all || Math.abs(b.x - at.x) < b.dx + m.half && Math.abs(b.y - at.y) < b.dy + m.half &&
+    b.z + b.dz > at.z - m.front && b.z - b.dz < at.z + m.back;       // all: during the warm-up
+}
+
+// The map of the cab hangs on the car, so nothing in it moves against its texels. The others stand still in the world
+// and move on by whole texels only. Leaves the middle of the map in light coordinates in s.at.
+function vis_aimSun(i, camera) {
+  const s = vis_sun, m = vis_SUN.maps[i], light = s.lights[i], p = light.position, e = camera.matrixWorld.elements;
+  if (i === 0) p.set(0, 2.42, vis_g.c.cab.position.z + 1.42).applyMatrix4(vis_g.car.matrixWorld);
+  else {
+    const flat = Math.hypot(e[8], e[10]) || 1, on = vis_ext.on, from = on ? vis_ext.pivot : p.setFromMatrixPosition(camera.matrixWorld);
+    const d = on ? (i === 1 ? 0 : 90) : vis_SUN.ahead[i];
+    p.set(from.x - d * e[8] / flat, from.y, from.z - d * e[10] / flat);
+  }
+  const step = 2 * m.half / m.size, a = p.dot(s.x), b = p.dot(s.y), c = p.dot(s.z);
+  s.at.set(i ? Math.round(a / step) * step : a, i ? Math.round(b / step) * step : b, i ? Math.round(c) : c);
+  p.set(0, 0, 0).addScaledVector(s.x, s.at.x).addScaledVector(s.y, s.at.y).addScaledVector(s.z, s.at.z);
+  light.target.position.copy(p);
+  p.addScaledVector(s.z, m.back);
+  light.updateMatrixWorld(); light.target.updateMatrixWorld();
+}
+
+// Only Start and the button of the Graphics tab come here. The maps are given back while shadows are off.
+function vis_setShadows(on) {
+  const s = vis_sun, level = on ? vis_SUN.shaded : vis_SUN.open;
+  s.on = on;
+  s.lights.forEach((light, i) => {
+    light.intensity = i ? 0 : level.sun;
+    light.castShadow = on;
+    light.visible = on || i === 0;
+    if (!on && light.shadow.map) { light.shadow.map.dispose(); light.shadow.map = null; }
+  });
+  s.materials.forEach((list, inside) => { for (const m of list) m.envMapIntensity = inside ? level.cab : level.world; });
+}
+
+// The driver's view draws nothing of the own train, but its shadow lies on the ground beside it: a plain body for each vehicle.
+function vis_ownShadow(p) {
+  const T = THREE, c = p.consist, n = c.caps.length, w = p.width_m / 2, shape = new T.Shape();
+  for (const [x, y] of [[-w, .98], [w, .98], [w, 3.3], [w * .86, 3.62], [w * .5, 3.8], [-w * .5, 3.8], [-w * .86, 3.62], [-w, 3.3]]) shape.lineTo(x, y);
+  const mesh = new T.InstancedMesh(new T.ExtrudeGeometry(shape, { depth: 1, bevelEnabled: false }).translate(0, 0, -.5), vis_matte(), n), group = new T.Group();
+  mesh.name = 'Own shadow'; mesh.castShadow = true; mesh.frustumCulled = false;
+  mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  mesh.userData.local = Array.from({ length: n }, (_, k) => new T.Matrix4().makeScale(1, 1, c.length_m[k] - .5).setPosition(0, 0, (c.length_m[k] - c.frontBogieOffset_m[k] - c.rearBogieOffset_m[k]) / 2));
+  group.add(mesh); group.visible = false;
+  vis_g.scene.add(group);
+  return group;
+}
+
+function vis_poseOwnShadow(sim, alpha) {
+  const x = vis_ext, mesh = vis_sun.own.children[0], local = mesh.userData.local;
+  if (x.frames.length !== 3 * local.length) return;
+  sim.consist.sample(alpha, x.poses);
+  vis_poseTrain(x.frames);
+  for (let k = 0; k < local.length; k++) mesh.setMatrixAt(k, x.matrix.multiplyMatrices(x.frames[k], local[k]));
+  mesh.instanceMatrix.needsUpdate = true;
 }
 
 function vis_tile(name, width, height, seed, paint) {
@@ -3177,8 +3457,8 @@ function vis_track(a, b, group, groundY, mats) {
     return g;
   };
   const formation = vis_join([
-    skirt([[140, groundY, true], [24, -.75], [12.3, -.75], [7.3, -.75], [5.7, -.75], [3.3, -.75]], [.6, .6, .21, .2, .56, .34]),
-    skirt([[right - 3.3, -.75], [right - 5.7, -.75], [right - 7.3, -.75], [-24, -.75], [-140, groundY, true]], [.34, .68, .18, .6, .6]),
+    skirt([[140, groundY, true], [24, -.75], [12.3, -.75], [7.3, -.75], [5.7, -.75], [3.3, -.75]], [.62, .62, .42, .42, .6, .46]),
+    skirt([[right - 3.3, -.75], [right - 5.7, -.75], [right - 7.3, -.75], [-24, -.75], [-140, groundY, true]], [.46, .68, .4, .62, .62]),
   ]);
   formation.setAttribute('color', new T.Float32BufferAttribute(tint, 3));
   add('Formation', formation, mats.verge);
@@ -3463,16 +3743,16 @@ function vis_grass() {
 
 function vis_materials() {
   const T = THREE, bed = vis_bedMaps(), city = vis_masonry(), palm = vis_palm();
-  const paint = (map) => new T.MeshLambertMaterial({ map });
+  const paint = (map) => vis_matte({ map });
   const foliage = (map) => new T.MeshBasicMaterial({ map, alphaTest: .39 });
   const leaves = vis_treeMap(), grass = vis_grass();
   leaves.wrapT = grass.wrapT = T.ClampToEdgeWrapping;
   return {
-    grass: foliage(grass), bark: new T.MeshLambertMaterial({ color: 0x80634a }),
-    verge: new T.MeshLambertMaterial({ map: bed.verge, vertexColors: true }), basalt: paint(bed.basalt), sleeper: paint(bed.sleeper),
-    web: new T.MeshLambertMaterial({ color: 0x6c422e, side: T.DoubleSide }),
+    grass: foliage(grass), bark: vis_matte({ color: 0x80634a }),
+    verge: vis_matte({ map: bed.verge, vertexColors: true, roughness: 1 }), basalt: vis_matte({ map: bed.basalt, roughness: 1 }), sleeper: paint(bed.sleeper),
+    web: vis_matte({ color: 0x6c422e, side: T.DoubleSide }),
     steel: new T.MeshStandardMaterial({ color: 0xe3e6e9, metalness: .76, roughness: .26, side: T.DoubleSide }),
-    plain: new T.MeshLambertMaterial(), wire: new T.LineBasicMaterial({ color: 0x41403c }),
+    plain: vis_matte({ roughness: .7 }), wire: new T.LineBasicMaterial({ color: 0x41403c }),
     wall: paint(city.wall), shed: paint(city.shed), tin: paint(city.tin),
     box: new T.BoxGeometry(),
     tree: vis_cutout(1, 1), leaves: foliage(leaves),
@@ -3631,10 +3911,10 @@ function vis_platformMaps() {
   });
   contact.name='Platform contact shade';
   return {
-    shade: new T.MeshBasicMaterial({map:contact, transparent:true, depthWrite:false, toneMapped:false}),
-    paving: new T.MeshLambertMaterial({map:paving, vertexColors:true}),
-    roof: new T.MeshLambertMaterial({map:roof, vertexColors:true}),
-    signs: new T.MeshBasicMaterial({map:signs, toneMapped:false}),
+    shade: new T.MeshBasicMaterial({map:contact, transparent:true, depthWrite:false, toneMapped:false, polygonOffset:true, polygonOffsetFactor:-1, polygonOffsetUnits:-4}),
+    paving: vis_matte({map:paving, vertexColors:true}),
+    roof: vis_matte({map:roof, vertexColors:true, roughness:.7}),
+    signs: new T.MeshBasicMaterial({map:signs, toneMapped:false, polygonOffset:true, polygonOffsetFactor:-1, polygonOffsetUnits:-4}),
   };
 }
 
@@ -3960,7 +4240,7 @@ function vis_signalHardware(fixed) {
 function vis_buildSignals(p) {
   if (!Object.hasOwn(p,'signalling')) return [];
   const T = THREE, list = [];
-  const metal = new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide,toneMapped:false});
+  const metal = vis_matte({vertexColors:true,side:T.DoubleSide,roughness:.7});
   const hardware = [vis_signalHardware(false),vis_signalHardware(true)];
   const face = (w,h,draw) => new T.MeshBasicMaterial({ map:vis_canvasTex(w,h,draw),toneMapped:false });
   const markers = [null, ...[1,2,3].map(mode => face(128,128,(c,w,h) => {
@@ -4027,7 +4307,7 @@ function vis_buildSignals(p) {
       magnets.push([s,u*Math.cos(bank)+y*Math.sin(bank),y*Math.cos(bank)-u*Math.sin(bank),w,height,len,col,0,bank]);
     }
   }
-  vis_instances(vis_g.scene,'Track magnets',new T.BoxGeometry(),new T.MeshLambertMaterial(),magnets);
+  vis_instances(vis_g.scene,'Track magnets',new T.BoxGeometry(),vis_matte(),magnets);
   return list;
 }
 
@@ -4060,7 +4340,7 @@ function vis_syncSignals(S, cam = vis_g.camera) {
 
 function vis_buildScene(p) {
   const T = THREE, t = p.track, S = vis_SCENE, scene = vis_g.scene, end = t.end_m;
-  const lam = (c, o = {}) => new T.MeshLambertMaterial({ color: c, ...o });
+  const lam = (c, o = {}) => vis_matte({ color: c, ...o });
   const q = new T.Vector3();
   vis_daylight(scene);
   const mats = vis_materials(), spans = vis_wideSpans(p);
@@ -4070,7 +4350,7 @@ function vis_buildScene(p) {
   const plane = new T.PlaneGeometry(40000, 40000);
   const uv = plane.attributes.uv;
   for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 5000, uv.getY(i) * 5000);
-  const ground = new T.Mesh(plane, lam(0xada58e, { map: mats.verge.map }));
+  const ground = new T.Mesh(plane, lam(0xada58e, { map: mats.verge.map, roughness: 1 }));
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = groundY;
   scene.add(ground);
@@ -4129,8 +4409,8 @@ function vis_buildScene(p) {
     const psi = vis_at(t.psr_s0[i], 3.2, 2.6, q);
     // Same shader as the stop boards, so the first board down the line compiles nothing in the frame loop.
     addBoard(new T.CircleGeometry(0.42, 24), new T.MeshBasicMaterial({ map: tex, toneMapped: false }), q, psi, 'speed board');
-    const post = new T.Mesh(new T.BoxGeometry(0.07, 2.6, 0.07), matPole);
-    vis_at(t.psr_s0[i], 3.2, 1.2, post.position);
+    const post = new T.Mesh(new T.BoxGeometry(0.07, 2.285, 0.07), matPole);
+    vis_at(t.psr_s0[i], 3.2, 1.0425, post.position);
     post.rotation.y = psi;
     post.translateZ(-0.04);  // post half-depth 35 mm, 5 mm behind the sign face
     scene.add(post);
@@ -4596,7 +4876,7 @@ function vis_createCab(car, p) {
       if(Math.abs(n.z)<.6){shade(aft-p.z,.06,.20*wall);shade(aft-p.z,.4,.14*wall);}
       if(down>.85)if(X>.32&&X<vault)v*=.90+.06*(vault-X)/.3;else if(X>=vault)shade(X-vault,.09,.12);   // slopes of the duct, vault beside them
     }
-    return [.59,.445,.325].map((ground,i)=>v*[1.015,.98,.95][i]*(1-.12*down)/(1-down+down*ground));
+    return [.345,.31,.285].map((ground,i)=>v*[1,.985,.965][i]*(1-.33*down)/(1-down+down*ground));
   }
   function joinFitted(){
     const sets=new Map(),v=new T.Vector3(),n=new T.Vector3(),at=new T.Matrix4(),turn=new T.Matrix3();
@@ -4760,6 +5040,20 @@ function vis_createCab(car, p) {
     for(const [a,b] of [[s===1?1.0:1.15,doorZ-jamb],[doorZ+jamb,aft]]){
       fix(plane(side,steel,s*(a+b)/2,F+.06,.002,b-a,.12));
     }
+  }
+  // Outer skin of the cab, there for the shadow maps only: between the parts of the lining are gaps of a millimetre or
+  // two that the sun would shine through. Open where the glass is.
+  {
+    const skin=group(cab,0,0,0,'Outer skin'),dim=mat(0x808080,.9,0,{side:T.DoubleSide}),off=.02,crown=roof+off;
+    skin.visible=false;
+    const flank=new T.Shape([[nose,F-.03],[nose,1.636],[.291,1.782],[slope(1.84),1.84],[brow,3.42],[brow,crown],[aft+off,crown],[aft+off,F-.03]].map(q=>new T.Vector2(...q)));
+    flank.holes.push(hole(doorZ,(railY+sashY+sashH/2)/2,sashW+.01,sashY+sashH/2-railY+.01,.045));
+    for(const s of [-1,1])mesh(skin,new T.ShapeGeometry(flank,3).rotateY(-pi/2),dim,s*(W+off));
+    const depth=aft+off-brow+.04,pane=glassH+.05,strip=(crown-sill)/cos(rake)-pane;
+    plane(skin,dim,0,crown,aft+off-depth/2,2*(W+off),depth).rotation.x=pi/2;
+    plane(skin,dim,0,(F-.03+crown)/2,aft+off,2*(W+off),crown-F+.03);
+    const over=group(skin,0,sill,slope(sill));over.rotation.x=rake;
+    plane(over,dim,0,pane+strip/2,-off,2*(W+off),strip);
   }
   // Partition to the saloon: a door on black rubber in the middle, cupboards on either side. Its frame looks forward.
   const partition=group(cab,0,0,aft,'Partition');partition.rotation.y=pi;
@@ -6569,7 +6863,7 @@ function vis_skin() {
   });
   texture.name = 'Exterior atlas';
   return {
-    texture, cells, material: new THREE.MeshLambertMaterial({ map: texture }),   // the shader of the sleepers and that of the trees, so the first switch compiles nothing
+    texture, cells, material: vis_matte({ map: texture, roughness: .55 }),   // the shader of the sleepers and that of the trees, so the first switch compiles nothing
     cutout: new THREE.MeshBasicMaterial({ map: texture, alphaTest: .39 }),
     at(name, s, t) { const [x, y, w, h] = cells[name]; return [(x + s * w) / W, 1 - (y + h - t * h) / H]; },
   };
@@ -7903,7 +8197,7 @@ function vis_drawTrains(cam, all = false) {
   for (let k = 0; k < n; k++) x.seen[k] = x.on ? 1 : 0;
   for (let q = 1; q < x.sets.length; q++) for (let k = 0; k < n; k++) {
     const m = x.sets[q][k].elements, depth = (eye[12] - m[12]) * eye[8] + (eye[13] - m[13]) * eye[9] + (eye[14] - m[14]) * eye[10];
-    x.seen[q * n + k] = (all ? q === 1 : x.heads[x.first + q - 1] >= 0 && depth > -x.reach[k] && depth < far + x.reach[k]) ? 1 : 0;
+    x.seen[q * n + k] = (all ? q === 1 : x.heads[x.first + q - 1] >= 0 && depth > -x.reach[k] - 6 && depth < far + x.reach[k]) ? 1 : 0;
   }
   for (let j = 0; j < x.train.children.length; j++) {
     const mesh = x.train.children[j], { parts, near, shades } = mesh.userData, colors = mesh.instanceColor.array;
@@ -8195,10 +8489,13 @@ function vis_quality(what) {
   } else if (what === 'af') {
     q.af = !q.af;
     vis_applyAniso(true);
+  } else if (what === 'shadows') {
+    vis_setShadows(!vis_sun.on);
+    vis_warmUp(vis_sun.state);
   } else if (what !== undefined) {
     throw new TypeError(`vis_quality: unknown setting ${String(what)}`);
   }
-  return Object.freeze({ ss: q.ss, ssActive: q.ratio !== q.native, ratio: q.ratio, native: q.native, head: vis_g.head.intensity, af: q.af,
+  return Object.freeze({ ss: q.ss, ssActive: q.ratio !== q.native, ratio: q.ratio, native: q.native, head: vis_g.head.intensity, af: q.af, shadows: vis_sun.on,
     afLevel: q.af ? Math.max(1, Math.min(vis_RQ.af, vis_g.renderer.capabilities.getMaxAnisotropy())) : 0, probeMs: q.probeMs });
 }
 
@@ -8258,6 +8555,7 @@ function vis_staticBounds(scene) {
     } else bounds.copy(geo.boundingBox).applyMatrix4(o.matrixWorld);
     batches.push({ o, bounds });
   });
+  vis_g.batches = batches;
   const frustum = new T.Frustum();
   return (camera, eye) => {
     frustum.setFromProjectionMatrix(m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
@@ -8276,14 +8574,18 @@ function vis_cull(camPos, cam = vis_g.camera) {
 }
 
 // ---------- hooks ----------
-function initVisuals(sim) {
-  const T = THREE, p = sim.params;
+// view.shadows is the choice of the start menu.
+function initVisuals(sim, view) {
+  const T = THREE, p = sim.params, shadows = view?.shadows !== false;
   vis_g.route = vis_buildRoute(p.track);
   T.ColorManagement.legacyMode = false;
+  vis_sunShaders();
+  vis_depthShaders();
   vis_g.root = sim.visRoot;
-  const renderer = new T.WebGLRenderer({ antialias: true, depth: true, logarithmicDepthBuffer: true,
+  const renderer = new T.WebGLRenderer({ antialias: true, depth: true,
     preserveDrawingBuffer: false, powerPreference: 'high-performance' });
   vis_g.caps = vis_capabilities(renderer);
+  vis_warn('depth', vis_g.caps.depthBits < 24, 'Depth buffer of ' + vis_g.caps.depthBits + ' bits. Distant surfaces may flicker.');
   renderer.setPixelRatio(1);
   renderer.outputEncoding = T.sRGBEncoding;
   renderer.toneMapping = T.ACESFilmicToneMapping;
@@ -8307,9 +8609,14 @@ function initVisuals(sim) {
   vis_findLamps(vis_g.c.cab);
   vis_syncDesk(sim.state, p);
   vis_collectTextures();
-  vis_g.camera = new T.PerspectiveCamera(vis_CAB.fov, 16 / 9, 0.03, vis_SCENE.drawDist + 1200);
+  vis_g.camera = new T.PerspectiveCamera(vis_CAB.fov, 16 / 9, vis_DEPTH.cab[0], vis_DEPTH.outside[1]);
   vis_g.car.add(vis_g.camera);
   vis_buildExternal(p);
+  vis_sun.own = vis_ownShadow(p);
+  vis_sun.state = sim.state;                                // the live view of the published state
+  vis_depthRoles();
+  vis_sunRoles(renderer);
+  vis_setShadows(shadows);
   vis_applyAniso(false);                                    // before the first upload, so no second one
   renderer.initTexture(vis_ext.skin.texture);               // no upload left for the first switch outside
   vis_observePixels(vis_g.root);
@@ -8328,16 +8635,12 @@ function initVisuals(sim) {
   // (≈ 192 MiB for the cab) happen here and not in the frame loop, where a frame over 1 s drops ticks (ICD §4 Pause).
   // Plain renders only: renderer.compile() was tried and changes later frames by a level of rounding.
   vis_resize();
+  vis_poseOwnShadow(sim, 1);
   const places = vis_ext.sets.length > 1;
-  if (places) { vis_g.scene.add(vis_ext.train); vis_drawTrains(vis_g.camera, true); }       // every part once, so no train added later uploads anything
-  for (const [yaw, pitch] of [[-vis_CAB.yawMax, 0], [vis_CAB.yawMax, 0], [0, vis_CAB.pitchMin], [0, vis_CAB.pitchMax], [null, null]]) {
-    if (yaw === null) vis_lookReset();
-    else vis_g.look = { yaw: yaw * vis_D2R, pitch: pitch * vis_D2R, fov: vis_CAB.fovMax };
-    vis_applyCamera();
-    vis_syncSignals(sim.state);
-    vis_cull(vis_g.camera.getWorldPosition(vis_g.tmpD));
-    if (vis_bufferReady(renderer)) renderer.render(vis_g.scene, vis_g.camera);
-  }
+  // With shadows both sets of shaders, so that the button never compiles on the road. A start without them does not
+  // reserve their maps, and the first switch then compiles the other set.
+  if (shadows) { vis_setShadows(false); vis_warmUp(sim.state); vis_setShadows(true); }
+  vis_warmUp(sim.state);
   // Reading one pixel waits for the GPU to finish that work, so it does not spill into the first frames.
   if (!vis_bufferReady(renderer)) return vis_g.head;
   const gl = vis_g.renderer.getContext();
@@ -8346,6 +8649,41 @@ function initVisuals(sim) {
   if (places) { vis_poseVirtual(sim, 1); vis_attachTrains(); vis_drawTrains(vis_g.camera); }
   vis_probe();
   return vis_g.head;
+}
+
+// Draws the cab view all round, so that every shader is compiled and every texture uploaded for the present light.
+function vis_warmUp(S) {
+  const g = vis_g, x = vis_ext, { look } = g, on = x.on, k = x.train.parent !== null;
+  if (vis_sun.warm[+vis_sun.on]) return;
+  vis_sun.warm[+vis_sun.on] = true;
+  x.on = false; g.car.visible = true;
+  if (x.sets.length > 1) { g.scene.add(x.train); vis_drawTrains(g.camera, true); }       // every part once, so no train added later uploads anything
+  // First the whole route in a few pixels, wherever the camera looks. Three compiles a shader and uploads a mesh when it first
+  // draws it, which on the road would show as a jolt at the first board or signal of its kind.
+  const kept = [];
+  g.scene.traverse((o) => { if (o.isMesh || o.isLine || o.isGroup) { kept.push([o, o.visible, o.frustumCulled]); if (o !== vis_sun.own && o.name !== 'Outer skin') o.visible = true; o.frustumCulled = false; } });
+  // Every lens and marker plate too, whatever the signals show now.
+  g.signals.forEach(({ main, upper, marker, lights, markers }, i) => [main, upper, marker].forEach((o, j) => { o.material = i % 2 ? markers[j + 1] : lights[j]; }));
+  vis_applyCamera();
+  if (vis_bufferReady(g.renderer)) {
+    vis_sun.all = true;
+    g.renderer.setViewport(0, 0, 16, 9);
+    g.renderer.render(g.scene, g.camera);
+    g.renderer.setViewport(0, 0, g.q.bufferWidth, g.q.bufferHeight);
+    vis_sun.all = false;
+  }
+  for (const [o, visible, culled] of kept) { o.visible = visible; o.frustumCulled = culled; }
+  for (const { upper, lights } of g.signals) upper.material = lights[1];      // the others are set for every frame
+  for (const [yaw, pitch] of [[-vis_CAB.yawMax, 0], [vis_CAB.yawMax, 0], [0, vis_CAB.pitchMin], [0, vis_CAB.pitchMax], [null, null]]) {
+    if (yaw === null) g.look = { yaw: 0, pitch: vis_CAB.pitch * vis_D2R, fov: vis_CAB.fov };
+    else g.look = { yaw: yaw * vis_D2R, pitch: pitch * vis_D2R, fov: vis_CAB.fovMax };
+    vis_applyCamera();
+    vis_syncSignals(S);
+    vis_cull(g.camera.getWorldPosition(g.tmpD));
+    if (vis_bufferReady(g.renderer)) g.renderer.render(g.scene, g.camera);
+  }
+  g.look = look; x.on = on; g.car.visible = !on;
+  if (!k) x.train.removeFromParent();
 }
 
 function renderVisuals(sim, sinceTick_s) {
@@ -8380,6 +8718,7 @@ function renderVisuals(sim, sinceTick_s) {
   if (vis_ext.sets.length > 1) { vis_poseVirtual(sim, alpha); vis_attachTrains(); }
   const cam = vis_ext.on ? vis_poseExternal(sim, alpha) : vis_g.camera;
   if (vis_ext.others && !vis_ext.on) vis_drawTrains(cam);
+  if (vis_sun.on && !vis_ext.on) vis_poseOwnShadow(sim, alpha);
   vis_syncSignals(S, cam);
   const camPos = cam.getWorldPosition(vis_g.tmpD);
   vis_cull(camPos, cam);
@@ -8491,6 +8830,7 @@ function ix_headCycle() { vis_quality('head'); }
 function ix_soundToggle() { ix_g.sim.audioCtl.toggleMute(); }
 function ix_volStep(d, group) { ix_g.sim.audioCtl.step(d, group); }
 function ix_afToggle() { vis_quality('af'); }
+function ix_shadowToggle() { vis_quality('shadows'); }
 
 // ---------- keyboard ----------
 function ix_onKey(e, down) {
@@ -8978,6 +9318,7 @@ function ix_graphicsTab(p, u) {
   r.setAttribute('aria-label', 'Graphic Settings');
   u.ss = ix_button(r, '', 'Graphic Settings — Supersampling (G) 1× / 1.25× / 1.5× / 2×', ix_ssCycle);
   u.af = ix_button(r, '', 'Graphic Settings — Anisotropic filtering (T) 16× / asset default', ix_afToggle);
+  u.shadows = ix_button(r, '', 'Graphic Settings — Sun shadows on / off. The start menu has the same choice', ix_shadowToggle);
 }
 
 // Mute, volume and group levels only. The shell does the rest. A group's name is the shell's, its label is ours.
@@ -9399,7 +9740,7 @@ function ix_refresh() {
   ix_trainRefresh(u);
   const canFill = ix_canBpFill(S), q = vis_quality(), a = ix_g.sim.audioCtl.status();
   const key = `${S.in_mc}|${S.in_rev}|${S.in_eb}|${S.ctl_ebActive}|${S.in_deadman}|${S.in_dmSup}|${S.in_load}|${S.in_rail}|${S.ctl_tracCut}|${canFill}|${S.in_valve}|${S.in_epFail}`
-    + `|${q.ss}|${q.af}|${q.head}|${ix_resetArmed()}|${a.available}|${a.state}|${a.muted}|${a.level}|${Object.values(a.groups)}|${ix_g.echo}|${ix_echoOn()}`;
+    + `|${q.ss}|${q.af}|${q.shadows}|${q.head}|${ix_resetArmed()}|${a.available}|${a.state}|${a.muted}|${a.level}|${Object.values(a.groups)}|${ix_g.echo}|${ix_echoOn()}`;
   if (key === ix_g.lastHud) return;
   ix_g.lastHud = key;
   const mc = S.in_mc, armed = ix_resetArmed();
@@ -9422,6 +9763,7 @@ function ix_refresh() {
   u.head.textContent = `Head motion ${q.head ? q.head * 100 + '%' : 'off'}`;
   u.ss.textContent = `SS ${q.ss}×`;
   u.af.textContent = `AF ${q.af ? q.afLevel + '×' : 'default'}`;
+  u.shadows.textContent = `Shadows ${q.shadows ? 'on' : 'off'}`;
   u.reset.textContent = armed ? 'Confirm restart?' : 'Restart sim';
   u.reset.style.background = armed ? '#b0222a' : '';
   // Sound label follows the shell's audio state: n/a (no audio in this browser), OFF (muted), ON; a trailing … = waiting
